@@ -223,7 +223,7 @@ def solution_offset_from_pka(
     reference is negative:
 
     >>> round(solution_offset_from_pka(8.3, 7.4, 300.0, proton_delta=+1), 4)
-    -1.2357
+    -1.2354
 
     One pH unit is worth ln(10) kT = 1.373 kcal/mol at 300 K.
     """

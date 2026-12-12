@@ -9,8 +9,9 @@ help:  ## Show this help
 		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: test
-test:  ## Run the test suite (no GROMACS, no cluster, ~1 s)
+test:  ## Run the test suite and docstring examples (no GROMACS, no cluster, ~1 s)
 	$(PYTHON) -m pytest tests/ -q
+	$(PYTHON) -m pytest --doctest-modules analysis/ -q
 
 .PHONY: lint
 lint:  ## Static checks
