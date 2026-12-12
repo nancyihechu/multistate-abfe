@@ -1,0 +1,31 @@
+# Analysis-only environment. Deliberately does NOT include GROMACS: the point of
+# `make figures` is that it works on a clean clone with no MD software and no
+# cluster. GROMACS version used for the simulations is recorded in
+# docs/PROTOCOL.md, not here.
+#
+# Versions are pinned, not floated. alchemlyb/pymbar/pandas have had breaking
+# interactions; this exact set is what CI runs.
+name: multistate-abfe
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  # Core numerics. numpy is held below 2.0 because pymbar 4.0.3 is built and
+  # tested against the 1.x ABI; lift this only with the test suite green.
+  - numpy=1.26.4
+  - scipy=1.11.4
+  # pandas <3 required by alchemlyb 2.1 (it relies on 2.x DataFrame semantics).
+  - pandas=2.1.4
+  - matplotlib-base=3.8.2
+  - pyyaml=6.0.1
+  # Free energy estimation.
+  - pymbar=4.0.3
+  - alchemlyb=2.1.0
+  # Ligand handling / parametrisation (setup/ only; not needed for `make figures`).
+  - rdkit=2023.09.5
+  - ambertools=23.6
+  # Notebook + dev.
+  - jupyterlab=4.0.10
+  - nbconvert=7.14.2
+  - pytest=7.4.4
+  - ruff=0.1.14

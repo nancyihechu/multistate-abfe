@@ -1,0 +1,26 @@
+# Generated
+results/figures/
+results/run_report.md
+*.png
+!docs/img/*.png
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Simulation output -- never commit these; see scripts/fetch_full_data.sh
+*.trr
+*.xtc
+*.tpr
+*.edr
+*.cpt
+*.log
+step*.pdb
+\#*\#
+slurm-*.out
+
+# Large dhdl: only the decimated set in results/raw_small/ is tracked
+run/scratch/

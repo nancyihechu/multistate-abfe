@@ -1,0 +1,34 @@
+PYTHON ?= python
+FIGDIR := results/figures
+
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help:  ## Show this help
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+.PHONY: test
+test:  ## Run the test suite (no GROMACS, no cluster, ~1 s)
+	$(PYTHON) -m pytest tests/ -q
+
+.PHONY: lint
+lint:  ## Static checks
+	$(PYTHON) -m ruff check analysis setup run tests
+	$(PYTHON) -m ruff format --check analysis setup run tests
+
+.PHONY: figures
+figures: $(FIGDIR)  ## Regenerate every figure from bundled results (target: < 2 min)
+	$(PYTHON) -m analysis.figures --all --outdir $(FIGDIR)
+
+$(FIGDIR):
+	mkdir -p $(FIGDIR)
+
+.PHONY: notebook
+notebook:  ## Execute the walkthrough notebook end to end (also a test of the public API)
+	$(PYTHON) -m nbconvert --to notebook --execute --inplace \
+		notebooks/01_multistate_walkthrough.ipynb
+
+.PHONY: clean
+clean:  ## Remove generated figures and caches
+	rm -rf $(FIGDIR) .pytest_cache **/__pycache__
