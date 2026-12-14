@@ -87,12 +87,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  final half   mean {rmsds[half:].mean():.2f}  max {rmsds[half:].max():.2f}")
     print(f"  last frame        {rmsds[-1]:.2f}")
 
-    flagged = rmsds[half:].mean() > args.threshold
-    if flagged:
-        print(f"\n  *** FLAG: mean RMSD over the final half exceeds {args.threshold} A. ***")
-        print("  The pose is not stable for this microstate. The PROTOCOL.md section 3")
-        print("  assumption fails, and the Boresch reference geometry from this run")
-        print("  describes a pose the crystal structure does not support.")
+    if not np.isfinite(rmsds).all():
+        sys.exit("ERROR: non-finite ligand RMSD")
+    excursions = rmsds > args.threshold
+    if excursions.any():
+        print(f"\n  FLAG: {excursions.sum()}/{len(rows)} frames exceed {args.threshold} A;"
+              f" first at {times[excursions][0]:.3f} ns, peak at {times[rmsds.argmax()]:.3f} ns.")
+        print(f"  Final-half mean exceeds threshold: {rmsds[half:].mean() > args.threshold}")
     else:
         print(f"\n  OK: within the {args.threshold} A threshold "
               f"(PROTOCOL.md section 8).")
@@ -105,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                 fh.write(f"{t:.4f},{r:.4f}\n")
         print(f"\n  per-frame values: {args.out}")
 
-    return 1 if flagged else 0
+    return 1 if excursions.any() else 0
 
 
 if __name__ == "__main__":

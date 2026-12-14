@@ -10,7 +10,9 @@
 # equilibrates around a fixed protein; the 10 ns run is fully unrestrained.
 #
 # Usage:
-#   sbatch --export=ALL,WORKDIR=/path/to/04_equil run/equilibrate_complex.sh
+#   WORKDIR=/path/to/04_equil bash run/equilibrate_complex.sh
+# In a new interactive allocation, repeat that same command to resume.
+# For sbatch, export MDP_DIR explicitly (Slurm copies the script to its spool).
 # WORKDIR must already contain complex.gro, complex.top and posre*.itp, and the
 # mdp directory is taken from the repo.
 #
@@ -42,36 +44,86 @@ module load "${GMX_MODULE}"
 # SLURM's PMI support"), so every call -- grompp included -- goes through
 # `mpirun -n 1`. One rank plus OpenMP threads is the right layout for a single
 # GPU anyway.
-GMX="mpirun -n 1 gmx_mpi"
+GMX="mpirun --bind-to none -n 1 gmx_mpi"
 
 ${GMX} --version | grep -iE "gromacs version|precision" || true
 
 cd "${WORKDIR}"
 NT=${SLURM_CPUS_PER_TASK:-8}
 
+# A .gro can be exported from *any* frame. Only the checkpoint tells us
+# whether a dynamics stage has actually reached its requested final step.
+checkpoint_step() {
+    ${GMX} dump -cp "$1.cpt" | awk '
+        $1 == "step" && $2 == "=" && $3 ~ /^[0-9]+$/ {step=$3}
+        END {if (step == "") exit 1; print step}'
+}
+
+wall_budget() {
+    # %L is [[days-]hours:]minutes:seconds. Stop ten minutes before expiry.
+    squeue -h -j "${SLURM_JOB_ID:?run in a Slurm allocation}" -o '%L' |
+        awk -F'[-:]' '
+            NF==4 {sec=$1*86400+$2*3600+$3*60+$4}
+            NF==3 {sec=$1*3600+$2*60+$3}
+            NF==2 {sec=$1*60+$2}
+            END {if (sec<=600) exit 1; printf "%.5f", (sec-600)/3600}'
+}
+
+run_stage() {
+    local stage=$1 mdp=$2 target step maxh
+    shift 2
+    target=$(awk '$1=="nsteps" {print $3}' "$mdp")
+    [[ $target =~ ^[1-9][0-9]*$ ]] || exit 1
+    local restart=()
+    if [[ -s $stage.cpt ]]; then
+        [[ -s $stage.tpr ]] || { echo "Missing original $stage.tpr"; exit 1; }
+        step=$(checkpoint_step "$stage")
+        echo "$stage checkpoint: $step / $target"
+        if (( step == target )); then
+            [[ -s $stage.gro ]] || { echo "Missing final $stage.gro"; exit 1; }
+            return 0
+        fi
+        if (( step > target )) || [[ $stage == npt && -e md10.tpr ]]; then
+            echo "Inconsistent stage history; inspect $stage and downstream files."
+            exit 1
+        fi
+        restart=(-cpi "$stage.cpt" -append)
+    elif [[ -e $stage.gro || -e $stage.log || -e $stage.xtc || -e $stage.edr ]]; then
+        echo "Existing $stage outputs without a checkpoint; refusing to overwrite."
+        exit 1
+    else
+        ${GMX} grompp -f "$mdp" "$@" -p complex.top -o "$stage.tpr" \
+            -po "${stage}_out.mdp" -maxwarn 0
+    fi
+    maxh=$(wall_budget) || { echo "No usable wall time left; resume next allocation."; exit 2; }
+    ${GMX} mdrun -deffnm "$stage" -ntomp "$NT" -cpt 2 -maxh "$maxh" "${restart[@]}"
+    step=$(checkpoint_step "$stage")
+    if (( step != target )); then
+        echo "$stage paused at $step / $target. Repeat the same command to resume."
+        exit 2
+    fi
+    [[ -s $stage.gro ]] || { echo "Missing final $stage.gro"; exit 1; }
+}
+
 # grompp with -maxwarn 0 throughout: a warning in a free-energy setup is a real
 # problem, and we want the same strictness here so that the topology is already
 # known-clean before the alchemical windows are built.
 
 echo "=== [1/4] energy minimisation ==="
-${GMX} grompp -f "${MDP_DIR}/em_unrestrained.mdp" \
-    -c complex.gro -r complex.gro -p complex.top -o em.tpr -po em_out.mdp -maxwarn 0
-${GMX} mdrun -deffnm em -ntomp "${NT}"
+if [[ ! -s em.gro ]]; then
+    ${GMX} grompp -f "${MDP_DIR}/em_unrestrained.mdp" \
+        -c complex.gro -r complex.gro -p complex.top -o em.tpr -po em_out.mdp -maxwarn 0
+    ${GMX} mdrun -deffnm em -ntomp "${NT}"
+fi
 
 echo "=== [2/4] NVT, 100 ps, solute position-restrained ==="
-${GMX} grompp -f "${MDP_DIR}/nvt_unrestrained.mdp" \
-    -c em.gro -r em.gro -p complex.top -o nvt.tpr -po nvt_out.mdp -maxwarn 0
-${GMX} mdrun -deffnm nvt -ntomp "${NT}"
+run_stage nvt "${MDP_DIR}/nvt_unrestrained.mdp" -c em.gro -r em.gro
 
 echo "=== [3/4] NPT, 1 ns, solute position-restrained ==="
-${GMX} grompp -f "${MDP_DIR}/npt_unrestrained.mdp" \
-    -c nvt.gro -r nvt.gro -t nvt.cpt -p complex.top -o npt.tpr -po npt_out.mdp -maxwarn 0
-${GMX} mdrun -deffnm npt -ntomp "${NT}"
+run_stage npt "${MDP_DIR}/npt_unrestrained.mdp" -c nvt.gro -r nvt.gro -t nvt.cpt
 
 echo "=== [4/4] 10 ns unrestrained NPT (the anchor-selection trajectory) ==="
-${GMX} grompp -f "${MDP_DIR}/prod_unrestrained_10ns.mdp" \
-    -c npt.gro -t npt.cpt -p complex.top -o md10.tpr -po md10_out.mdp -maxwarn 0
-${GMX} mdrun -deffnm md10 -ntomp "${NT}"
+run_stage md10 "${MDP_DIR}/prod_unrestrained_10ns.mdp" -c npt.gro -t npt.cpt
 
 echo "=== performance ==="
 grep -A2 "Performance:" md10.log | tail -3

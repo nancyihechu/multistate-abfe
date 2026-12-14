@@ -262,15 +262,22 @@ def main(argv: list[str] | None = None) -> int:
     print(f"      dG_confine = {correction.dG_confine_kcal:+.3f} kcal/mol  <-- enters dG_bind")
     print(f"      geometry warnings: {problems or 'none'}")
 
-    # Cross-check only. Not the number we use.
-    try:
-        mdrg_ss = float(
-            best.standard_state(force_constant=MDRG_FORCE_CONSTANT_KCAL, temperature=T)
-        )
-        print(f"      cross-check, MDRestraintsGenerator standard_state(): {mdrg_ss:+.3f} kcal/mol")
-    except Exception as exc:  # noqa: BLE001
-        mdrg_ss = None
-        print(f"      cross-check unavailable: {exc}")
+    # MDRG 0.2.1 evaluates release on a single frame, not on the means.
+    # Compare like for like, retaining the means above for the actual restraints.
+    frame = int(best.min_frame)
+    mdrg_ss = float(best.standard_state(
+        frame=frame, force_constant=MDRG_FORCE_CONSTANT_KCAL, temperature=T
+    ))
+    frame_release = boresch_correction(
+        r0=float(best.bond.values[frame]) / 10,
+        thA=float(best.angles[1].values[frame]),
+        thB=float(best.angles[0].values[frame]),
+        T=T,
+    ).dG_release_kcal
+    print(f"      release cross-check, frame {frame} (zero-based): "
+          f"MDRG {mdrg_ss:+.6f}, project {frame_release:+.6f} kcal/mol")
+    if not np.isfinite([mdrg_ss, frame_release, correction.dG_confine_kcal, *dihedrals_deg]).all():
+        sys.exit("ERROR: non-finite reference geometry or standard-state correction")
 
     # Our topology block, in our convention.
     top_block = args.outdir / "boresch_intermolecular.itp"
@@ -296,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
                 "MDRestraintsGenerator": str(MDRestraintsGenerator.__version__),
             },
             "cross_check_mdrg_standard_state_kcal": mdrg_ss,
+            "cross_check_frame_0based": frame,
+            "cross_check_project_release_kcal": frame_release,
             "selection": {"ligand_resname": args.resname, "host": args.host_selection},
             "n_candidate_sets_scored": len(atom_set),
         },
