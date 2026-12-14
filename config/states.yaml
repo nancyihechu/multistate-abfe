@@ -90,21 +90,23 @@ ligands:
   # Neutral on purpose: the T4L stage tests the MD + MBAR pipeline, not the
   # charge correction or the multistate weighting.
   # -------------------------------------------------------------------------
+  # T4L_LIG1 = phenol, chosen by Nancy 2026-12-14 as the pilot ligand.
+  # Phenol pKa ~10, so at the assay pH it is neutral; single state.
   - id: T4L_LIG1
-    status: todo
+    status: todo          # stays todo until dG_err_kcal is decided (none reported)
     system: T4L_L99A_M102Q
-    pH: null              # TODO: pH of the Boyce 2009 measurement
+    pH: 6.8               # ITC buffer pH, Boyce et al. 2009 methods
     experiment:
-      dG_kcal: null       # TODO
-      dG_err_kcal: null   # TODO: reported error, or state the default used
-      source: null        # TODO: table/row in Boyce et al. 2009
-      pdb_id: null        # TODO
+      dG_kcal: -5.24      # Boyce et al. 2009 (phenol reference ligand)
+      dG_err_kcal: null   # TODO: not reported for phenol; choose and state a default
+      source: "Boyce et al. J Mol Biol 2009, 394:747, doi:10.1016/j.jmb.2009.09.049; ITC at 283 K (10 C), simulation at 298 K"
+      pdb_id: "1LI2"
     states:
       - id: T4L_LIG1_neutral
         role: reference
         kind: protonation
         net_charge: 0
-        smiles: null      # TODO
+        smiles: "Oc1ccccc1"
         simulate: true
         offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference (single state)"}
 
