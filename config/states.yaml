@@ -1,0 +1,199 @@
+# config/states.yaml -- which microstates exist, and how much of each there is
+# in the UNBOUND reference (free ligand in water; apo protein).
+#
+# Read docs/THEORY.md sections 4 and 7 first. In one sentence: every state
+# needs a solution (or apo) free-energy offset relative to one reference
+# state, and every offset needs a recorded source, because the offsets are
+# inputs with their own error bars, not facts.
+#
+# Loaded and validated by analysis/config.py; tests/test_config.py runs the
+# validation on this exact file, so a malformed entry fails `make test`.
+#
+# ---------------------------------------------------------------------------
+# STATUS OF THIS FILE (2026-12-14)
+# ---------------------------------------------------------------------------
+# * SYN_AMINE is SYNTHETIC. It exists so the loader and the docs have one
+#   complete worked example. It is never simulated and never reported.
+# * Every T4L and BACE-1 entry is a PLACEHOLDER (status: todo). The ligands,
+#   PDB ids, pKa values and experimental affinities are NOT chosen yet.
+#   Nothing below is a result, and no number here came from a simulation.
+#
+# ---------------------------------------------------------------------------
+# FIELD REFERENCE
+# ---------------------------------------------------------------------------
+# temperature_K   Single source of truth. Must equal ref_t in every mdp and the
+#                 T passed to analysis.restraints.boresch_correction (whose
+#                 default is 300 K -- do not rely on the default).
+# ligands[].pH    The pH of the EXPERIMENT you compare against, not 7.4 by
+#                 habit. The weights depend on it: one pH unit = 1.36 kcal/mol
+#                 per proton at 298 K.
+# states[].role   "reference" (offset exactly 0, exactly one per ligand) or
+#                 "derived".
+# states[].net_charge
+#                 Formal charge of this microstate. Any nonzero value means the
+#                 decoupling legs change the net charge of the box, and that
+#                 state needs the finite-size treatment of PROTOCOL.md 6.
+# Offsets, ONE of:
+#   offset:  {value_kcal, err_kcal, source}
+#            Direct G_state - G_ref in kcal/mol. Use for the reference
+#            (value 0) and for tautomers (QM level of theory in `source`).
+#   pka:     {value, err, source, proton_delta}
+#            The code computes the offset via
+#            analysis.multistate.solution_offset_from_pka(pKa, pH, T,
+#            proton_delta). proton_delta = +1 if this state has ONE MORE
+#            proton than the reference, -1 if one fewer. `value` is the pKa of
+#            the equilibrium that removes that proton. Never hand-enter the
+#            offset when you have a pKa: let the code apply the sign.
+# states[].simulate
+#                 false = state is in the weighting but no ABFE is planned
+#                 (e.g. it is <0.1% populated AND not expected to bind well).
+#                 A state that is dropped must still be listed and justified,
+#                 because "not simulated" is a modelling decision.
+
+schema_version: 1
+temperature_K: 298.0
+
+ligands:
+
+  # -------------------------------------------------------------------------
+  # SYNTHETIC worked example. Numbers chosen to match docs/THEORY.md 4.1.
+  # -------------------------------------------------------------------------
+  - id: SYN_AMINE
+    status: synthetic
+    system: none
+    pH: 7.4
+    experiment: null
+    states:
+      - id: SYN_AMINE_neutral
+        role: reference
+        kind: protonation
+        net_charge: 0
+        smiles: null
+        simulate: false
+        offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference"}
+      - id: SYN_AMINE_cation
+        role: derived
+        kind: protonation
+        net_charge: 1
+        smiles: null
+        simulate: false
+        pka:
+          value: 8.3
+          err: 0.7
+          proton_delta: 1
+          source: "SYNTHETIC: illustrative value used in docs/THEORY.md 4.1"
+
+  # -------------------------------------------------------------------------
+  # T4 lysozyme L99A/M102Q -- development / pipeline-debugging system.
+  # Absolute experimental affinities: Boyce et al. J Mol Biol 2009,
+  # 394:747 (PMID 19782087). Pick 2 neutral ligands from that set.
+  # Neutral on purpose: the T4L stage tests the MD + MBAR pipeline, not the
+  # charge correction or the multistate weighting.
+  # -------------------------------------------------------------------------
+  - id: T4L_LIG1
+    status: todo
+    system: T4L_L99A_M102Q
+    pH: null              # TODO: pH of the Boyce 2009 measurement
+    experiment:
+      dG_kcal: null       # TODO
+      dG_err_kcal: null   # TODO: reported error, or state the default used
+      source: null        # TODO: table/row in Boyce et al. 2009
+      pdb_id: null        # TODO
+    states:
+      - id: T4L_LIG1_neutral
+        role: reference
+        kind: protonation
+        net_charge: 0
+        smiles: null      # TODO
+        simulate: true
+        offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference (single state)"}
+
+  - id: T4L_LIG2
+    status: todo
+    system: T4L_L99A_M102Q
+    pH: null
+    experiment: {dG_kcal: null, dG_err_kcal: null, source: null, pdb_id: null}
+    states:
+      - id: T4L_LIG2_neutral
+        role: reference
+        kind: protonation
+        net_charge: 0
+        smiles: null
+        simulate: true
+        offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference (single state)"}
+
+  # -------------------------------------------------------------------------
+  # BACE-1 -- headline system. 2-3 ligands, each with 2-3 microstates.
+  # TEMPLATE for one ligand; copy it for the others once chosen.
+  # Most BACE-1 inhibitors are amidine/amine bases, so a cationic state is
+  # expected, which makes PROTOCOL.md section 6 (charge) mandatory here.
+  # -------------------------------------------------------------------------
+  - id: BACE_LIG1
+    status: todo
+    system: BACE1
+    # TODO, IMPORTANT: enzymatic BACE-1 assays are often run at acidic pH
+    # (the enzyme's optimum), cell assays near 7.4. Use the pH of the assay
+    # that produced experiment.dG_kcal. Verify per paper; do not assume.
+    pH: null
+    experiment: {dG_kcal: null, dG_err_kcal: null, source: null, pdb_id: null}
+    states:
+      - id: BACE_LIG1_neutral
+        role: reference
+        kind: protonation
+        net_charge: 0
+        smiles: null
+        simulate: true
+        offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference"}
+      - id: BACE_LIG1_cation
+        role: derived
+        kind: protonation
+        net_charge: 1
+        smiles: null
+        simulate: true
+        pka:
+          value: null      # TODO: experimental if it exists
+          err: null        # TODO: reported error; for a predictor, its benchmark RMSE
+          proton_delta: 1
+          source: null     # TODO: "experimental, <ref>" or "predicted, <tool> <version>"
+
+# ---------------------------------------------------------------------------
+# Protein side-chain states (THEORY.md 7). Weights come from the APO protein.
+# Done for exactly ONE ligand, because it multiplies the complex-leg cost by
+# the number of protein states simulated.
+# ---------------------------------------------------------------------------
+protein_state_sets:
+  - id: BACE1_dyad
+    status: todo
+    system: BACE1
+    applies_to_ligand: BACE_LIG1
+    # The two aspartates titrate as a COUPLED pair, so the four combinations
+    # below are the microstates; do not treat Asp32 and Asp228 as independent
+    # sites with separate pKas. Which of these to simulate is an open
+    # decision (PROTOCOL.md 10). Apo offsets need a source: constant-pH MD or
+    # literature; both carry large uncertainty, which is the point of the
+    # sensitivity analysis.
+    states:
+      - id: dyad_D32H_D228
+        description: "Asp32 protonated, Asp228 deprotonated (dyad charge -1)"
+        role: reference
+        dyad_charge: -1
+        simulate: true
+        apo_offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference"}
+      - id: dyad_D32_D228H
+        description: "Asp32 deprotonated, Asp228 protonated (dyad charge -1)"
+        role: derived
+        dyad_charge: -1
+        simulate: true
+        apo_offset: {value_kcal: null, err_kcal: null, source: null}   # TODO
+      - id: dyad_D32_D228
+        description: "both deprotonated (dyad charge -2)"
+        role: derived
+        dyad_charge: -2
+        simulate: false   # TODO: decide; justify in PROTOCOL.md if dropped
+        apo_offset: {value_kcal: null, err_kcal: null, source: null}
+      - id: dyad_D32H_D228H
+        description: "both protonated (dyad charge 0)"
+        role: derived
+        dyad_charge: 0
+        simulate: false   # TODO: decide; justify in PROTOCOL.md if dropped
+        apo_offset: {value_kcal: null, err_kcal: null, source: null}
