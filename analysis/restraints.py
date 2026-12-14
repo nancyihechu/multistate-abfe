@@ -107,11 +107,19 @@ Assumptions, which are real
   integrator struggles.
 * The ligand is treated as rigid for the purpose of the orientational volume.
   Internal flexibility is handled by the decoupling legs, not here.
-* ``couple-intramol = yes`` in the production mdp means intramolecular
-  interactions are also annihilated, so the "non-interacting" endpoint really is
-  non-interacting. If that were ``no`` the endpoint would differ and this
-  correction would still apply, but the legs it is added to would not mean the
-  same thing.
+* ``couple-intramol`` must be the same in the water and complex legs. It does
+  not change this correction, which only concerns the six external degrees of
+  freedom, but it does change what the decoupled endpoint is, and the cycle
+  only closes if both legs end at the same endpoint.
+
+  - ``no`` (GROMACS default): intramolecular non-bonded interactions stay at
+    full strength at every lambda (GROMACS replaces them with exclusions plus
+    explicit pair interactions), so the endpoint is the ligand in vacuum.
+  - ``yes`` (the existing protocol): intramolecular Coulomb and LJ are also
+    switched off. The endpoint is still **not** fully non-interacting: the 1-4
+    pair interactions (``[ pairs ]``) are not turned off, and all bonded terms
+    (bonds, angles, dihedrals) remain. Calling it an "ideal gas" endpoint is
+    therefore only approximately true.
 """
 
 from __future__ import annotations
@@ -128,6 +136,7 @@ from .units import KB_KJ, KCAL_PER_KJ
 
 __all__ = [
     "AnchorGeometryWarning",
+    "validate_polar_angles",
     "BoreschCorrection",
     "DEFAULT_K_R_KJ_NM2",
     "DEFAULT_K_ANGLE_KJ_RAD2",
@@ -245,11 +254,30 @@ class BoreschCorrection:
         return d
 
 
+def validate_polar_angles(theta_A_deg: float, theta_B_deg: float) -> None:
+    """Raise ``ValueError`` unless both polar angles are finite and in [0, 180] deg.
+
+    A negative or >180 degree "angle" almost always means a signed dihedral
+    was read in place of a bond angle. If both angles are negative, the
+    product sin(thA) * sin(thB) is positive, so the formula would silently
+    return a plausible-looking number. That is why this raises, not warns.
+    """
+    for name, value in (("theta_A", theta_A_deg), ("theta_B", theta_B_deg)):
+        if not np.isfinite(value):
+            raise ValueError(f"{name} = {value} is not a finite angle")
+        if not (0.0 <= value <= 180.0):
+            raise ValueError(
+                f"{name} = {value:.2f} deg is outside [0, 180]; Boresch polar "
+                "angles are bond angles, not signed dihedrals"
+            )
+
+
 def check_anchor_geometry(
     theta_A_deg: float,
     theta_B_deg: float,
     margin_deg: float = COLLINEARITY_MARGIN_DEG,
     raise_instead: bool = False,
+    T: float = 298.0,
 ) -> list[str]:
     r"""Warn if either anchor angle is near-collinear.
 
@@ -264,20 +292,16 @@ def check_anchor_geometry(
     ligand, along the line between the two molecules -- are precisely the ones
     that make P2-P1-L1 close to 180°.
 
-    Returns the list of problems found (empty if the geometry is fine), and
+    Angles that are not finite or lie outside [0, 180] degrees are input
+    errors, not geometry problems, and always raise :class:`ValueError`
+    (see :func:`validate_polar_angles`). For valid angles, returns the list of
+    near-collinearity problems found (empty if the geometry is fine), and
     issues an :class:`AnchorGeometryWarning` for each unless ``raise_instead``.
+    ``T`` (K) is only used to express the Jacobian inflation in kcal/mol.
     """
+    validate_polar_angles(theta_A_deg, theta_B_deg)
     problems: list[str] = []
     for name, value in (("theta_A", theta_A_deg), ("theta_B", theta_B_deg)):
-        if not np.isfinite(value):
-            problems.append(f"{name} = {value} is not a finite angle")
-            continue
-        if not (0.0 <= value <= 180.0):
-            problems.append(
-                f"{name} = {value:.2f} deg is outside [0, 180]; Boresch polar "
-                "angles are bond angles, not signed dihedrals"
-            )
-            continue
         distance = min(value, 180.0 - value)
         if distance < margin_deg:
             sine = math.sin(math.radians(value))
@@ -285,12 +309,12 @@ def check_anchor_geometry(
                 inflation = "infinite (exactly collinear)"
             else:
                 inflation = (
-                    f"{-KB_KJ * 300.0 * KCAL_PER_KJ * math.log(sine):+.2f} kcal/mol"
+                    f"{-KB_KJ * T * KCAL_PER_KJ * math.log(sine):+.2f} kcal/mol"
                 )
             problems.append(
                 f"{name} = {value:.2f} deg is only {distance:.2f} deg from "
                 f"collinear (sin = {sine:.4f}). The 1/sin(theta) Jacobian "
-                f"inflates the correction by {inflation} at 300 K relative to a "
+                f"inflates the correction by {inflation} at {T:g} K relative to a "
                 f"90 deg anchor, and the harmonic approximation behind it is "
                 f"not valid this close to the pole. Pick different anchor atoms."
             )
@@ -312,7 +336,7 @@ def boresch_correction(
     K_phiA: float = DEFAULT_K_ANGLE_KJ_RAD2,
     K_phiB: float = DEFAULT_K_ANGLE_KJ_RAD2,
     K_phiC: float = DEFAULT_K_ANGLE_KJ_RAD2,
-    T: float = 300.0,
+    T: float = 298.0,
     V0: float = STANDARD_VOLUME_NM3,
     warn_collinear: bool = True,
 ) -> BoreschCorrection:
@@ -335,13 +359,16 @@ def boresch_correction(
     K_thA, K_thB, K_phiA, K_phiB, K_phiC
         Angular and dihedral force constants, **kJ/mol/rad²**, same convention.
     T
-        Temperature, K. Use the ``ref_t`` from the production mdp, not a
-        remembered round number.
+        Temperature, K. Default 298 K, the planned production temperature.
+        Use the ``ref_t`` from the production mdp, not a remembered round
+        number. The legacy LRRK2 reference numbers (6.673) were at 300 K.
     V0
         Standard-state volume per molecule, nm³. 1.66 for the 1 M standard
         state; change it only if you know why you are changing it.
     warn_collinear
         Run :func:`check_anchor_geometry` and warn on near-collinear anchors.
+        Invalid angles (non-finite, or outside [0, 180] deg) raise
+        ``ValueError`` regardless of this flag.
 
     Returns
     -------
@@ -352,13 +379,16 @@ def boresch_correction(
 
     Examples
     --------
-    The reference geometry from the LRRK2 runs:
+    The reference geometry from the LRRK2 runs, at the legacy 300 K and at the
+    298 K default:
 
-    >>> c = boresch_correction(r0=0.632, thA=61.8, thB=102.7)
+    >>> c = boresch_correction(r0=0.632, thA=61.8, thB=102.7, T=300.0)
     >>> round(c.dG_release_kcal, 3)
     -6.673
     >>> round(c.dG_confine_kcal, 3)
     6.673
+    >>> round(boresch_correction(r0=0.632, thA=61.8, thB=102.7).dG_confine_kcal, 3)
+    6.64
     """
     if r0 <= 0:
         raise ValueError(f"r0 must be positive (nm), got {r0}")
@@ -383,8 +413,9 @@ def boresch_correction(
                 "correction does not apply -- the formula assumes all six."
             )
 
+    validate_polar_angles(thA, thB)
     if warn_collinear:
-        check_anchor_geometry(thA, thB)
+        check_anchor_geometry(thA, thB, T=T)
 
     # Degrees in, radians for the trigonometry. sin() wants radians; getting
     # this wrong is silent and gives a plausible-looking number.
@@ -472,7 +503,9 @@ def _collect_geometry_problems(correction: BoreschCorrection) -> list[str]:
     """Geometry problems as data, without emitting warnings a second time."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", AnchorGeometryWarning)
-        return check_anchor_geometry(correction.theta_A_deg, correction.theta_B_deg)
+        return check_anchor_geometry(
+            correction.theta_A_deg, correction.theta_B_deg, T=correction.temperature_K
+        )
 
 
 def read_restraints_json(path: str | Path) -> dict:

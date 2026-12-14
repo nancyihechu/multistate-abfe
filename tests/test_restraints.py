@@ -21,6 +21,7 @@ from analysis.restraints import (
     boresch_correction,
     check_anchor_geometry,
     read_restraints_json,
+    validate_polar_angles,
     write_restraints_json,
 )
 
@@ -33,8 +34,12 @@ from analysis.restraints import (
 REF = dict(r0=0.632, thA=61.8, thB=102.7)
 
 #: What the legacy script prints for REF, to three decimals.
+#: Those legacy numbers were computed at 300 K, so the regression tests pass
+#: T=300 explicitly. The module default is now 298 K, the production ref_t.
 REF_DG_OFF = -6.673
 REF_DG_ON = +6.673
+LEGACY_T = 300.0
+DEFAULT_T = 298.0
 
 
 # ==========================================================================
@@ -48,7 +53,7 @@ def test_reproduces_the_reference_numbers():
     If this fails, the refactor changed the science and not just the shape of
     the code.
     """
-    c = boresch_correction(**REF)
+    c = boresch_correction(**REF, T=LEGACY_T)
     assert c.dG_release_kcal == pytest.approx(REF_DG_OFF, abs=5e-4)
     assert c.dG_confine_kcal == pytest.approx(REF_DG_ON, abs=5e-4)
 
@@ -68,6 +73,13 @@ def test_defaults_match_the_legacy_protocol():
     assert explicit.dG_release_kcal == pytest.approx(REF_DG_OFF, abs=5e-4)
 
 
+def test_default_temperature_is_the_production_298K():
+    """Default T matches the planned ref_t = 298 K, not the legacy script's 300 K."""
+    c = boresch_correction(**REF)
+    assert c.temperature_K == DEFAULT_T
+    assert c.dG_confine_kcal == pytest.approx(6.640, abs=5e-4)
+
+
 def test_independent_reimplementation_of_the_formula():
     """Recompute from the formula in a different order, as an arithmetic check.
 
@@ -75,7 +87,7 @@ def test_independent_reimplementation_of_the_formula():
     a sum of logs rather than a product, so a mis-set exponent in either version
     shows up as a disagreement.
     """
-    kT = u.KB_KJ * 300.0
+    kT = u.KB_KJ * DEFAULT_T
     log_bracket = (
         math.log(8.0) + 2 * math.log(math.pi) + math.log(1.66)
         - 2 * math.log(0.632)
@@ -98,10 +110,10 @@ def test_the_two_signs_are_exact_negatives():
 
 
 def test_volume_ratio_is_dimensionless_and_sane():
-    c = boresch_correction(**REF)
+    c = boresch_correction(**REF, T=LEGACY_T)
     # exp(+dG_confine / kT) at 300 K: the ratio IS the correction, exponentiated.
     assert c.volume_ratio == pytest.approx(
-        math.exp(c.dG_confine_kcal / u.kT_kcal(300.0)), rel=1e-9
+        math.exp(c.dG_confine_kcal / u.kT_kcal(LEGACY_T)), rel=1e-9
     )
     assert c.volume_ratio == pytest.approx(7.26e4, rel=1e-2)
     assert 1e3 < c.volume_ratio < 1e6  # the documented sane range for real anchors
@@ -131,9 +143,10 @@ def test_force_constant_scaling():
     that is -1.24 kcal/mol, i.e. stiffer restraints confine harder and cost more
     to put on.
     """
-    base = boresch_correction(**REF)
+    base = boresch_correction(**REF, T=LEGACY_T)
     doubled = boresch_correction(
         **REF,
+        T=LEGACY_T,
         K_r=2 * DEFAULT_K_R_KJ_NM2,
         K_thA=2 * DEFAULT_K_ANGLE_KJ_RAD2,
         K_thB=2 * DEFAULT_K_ANGLE_KJ_RAD2,
@@ -142,7 +155,7 @@ def test_force_constant_scaling():
         K_phiC=2 * DEFAULT_K_ANGLE_KJ_RAD2,
     )
     shift = doubled.dG_release_kcal - base.dG_release_kcal
-    assert shift == pytest.approx(-u.kT_kcal(300.0) * math.log(8.0), abs=1e-9)
+    assert shift == pytest.approx(-u.kT_kcal(LEGACY_T) * math.log(8.0), abs=1e-9)
     assert shift == pytest.approx(-1.2399, abs=1e-3)
     # Stiffer restraints => bigger penalty to add to the binding free energy.
     assert doubled.dG_confine_kcal > base.dG_confine_kcal
@@ -153,7 +166,7 @@ def test_single_force_constant_scaling():
     base = boresch_correction(**REF)
     one = boresch_correction(**REF, K_r=2 * DEFAULT_K_R_KJ_NM2)
     assert one.dG_release_kcal - base.dG_release_kcal == pytest.approx(
-        -u.kT_kcal(300.0) * 0.5 * math.log(2.0), abs=1e-9
+        -u.kT_kcal(DEFAULT_T) * 0.5 * math.log(2.0), abs=1e-9
     )
 
 
@@ -162,7 +175,7 @@ def test_standard_volume_scaling():
     base = boresch_correction(**REF, V0=1.66)
     doubled = boresch_correction(**REF, V0=3.32)
     assert doubled.dG_release_kcal - base.dG_release_kcal == pytest.approx(
-        -u.kT_kcal(300.0) * math.log(2.0), abs=1e-9
+        -u.kT_kcal(DEFAULT_T) * math.log(2.0), abs=1e-9
     )
 
 
@@ -177,7 +190,7 @@ def test_jacobian_r_squared_scaling():
     base = boresch_correction(**REF)
     far = boresch_correction(r0=2 * REF["r0"], thA=REF["thA"], thB=REF["thB"])
     assert far.dG_release_kcal - base.dG_release_kcal == pytest.approx(
-        +2 * u.kT_kcal(300.0) * math.log(2.0), abs=1e-9
+        +2 * u.kT_kcal(DEFAULT_T) * math.log(2.0), abs=1e-9
     )
 
 
@@ -190,7 +203,7 @@ def test_jacobian_sine_scaling():
     """
     right_angles = boresch_correction(r0=REF["r0"], thA=90.0, thB=90.0)
     tilted = boresch_correction(**REF)
-    kT = u.kT_kcal(300.0)
+    kT = u.kT_kcal(DEFAULT_T)
     expected = kT * (
         math.log(math.sin(math.radians(REF["thA"])))
         + math.log(math.sin(math.radians(REF["thB"])))
@@ -259,14 +272,15 @@ def test_near_collinear_still_returns_a_number_but_an_inflated_one():
     """Warn, do not crash: the user may be reproducing someone else's bad choice.
 
     But show how bad it is. At thA = 2 degrees the correction is inflated by
-    well over 2 kcal/mol relative to a right-angle anchor -- larger than most of
+    about 2 kcal/mol (-kT ln sin 2 deg = +1.99 at 298 K) relative to a
+    right-angle anchor -- larger than most of
     the effects this repo is trying to measure.
     """
     with pytest.warns(AnchorGeometryWarning):
         bad = boresch_correction(r0=REF["r0"], thA=2.0, thB=90.0)
     good = boresch_correction(r0=REF["r0"], thA=90.0, thB=90.0)
     assert np.isfinite(bad.dG_release_kcal)
-    assert bad.dG_release_kcal - good.dG_release_kcal < -2.0
+    assert bad.dG_release_kcal - good.dG_release_kcal < -1.9
 
 
 def test_exactly_collinear_raises():
@@ -296,14 +310,33 @@ def test_tiny_but_meaningful_angle_only_warns():
     assert np.isfinite(c.dG_release_kcal)
 
 
-def test_angle_outside_range_is_flagged():
-    import warnings as _w
+@pytest.mark.parametrize("thA, thB", [(-5.0, 90.0), (90.0, 200.0), (-61.8, -102.7)])
+def test_angle_outside_range_raises(thA, thB):
+    """A negative or >180 deg angle is an input error (a dihedral or radians), not a warning.
 
-    with _w.catch_warnings():
-        _w.simplefilter("ignore", AnchorGeometryWarning)
-        problems = check_anchor_geometry(-5.0, 200.0)
-    assert len(problems) == 2
-    assert all("outside [0, 180]" in p for p in problems)
+    (-61.8, -102.7) is the dangerous case: both sines are negative, so their
+    product is positive and the formula would return a plausible number.
+    """
+    with pytest.raises(ValueError, match=r"outside \[0, 180\]"):
+        check_anchor_geometry(thA, thB)
+    with pytest.raises(ValueError, match=r"outside \[0, 180\]"):
+        boresch_correction(r0=REF["r0"], thA=thA, thB=thB)
+    # Turning off the collinearity warning must not turn off validation.
+    with pytest.raises(ValueError, match=r"outside \[0, 180\]"):
+        boresch_correction(r0=REF["r0"], thA=thA, thB=thB, warn_collinear=False)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_non_finite_angle_raises(bad):
+    with pytest.raises(ValueError, match="not a finite angle"):
+        validate_polar_angles(bad, 90.0)
+    with pytest.raises(ValueError, match="not a finite angle"):
+        boresch_correction(r0=REF["r0"], thA=90.0, thB=bad, warn_collinear=False)
+
+
+def test_boundary_angles_are_valid_input():
+    """0 and 180 are valid angles (singular, so the formula raises later, but not as range errors)."""
+    validate_polar_angles(0.0, 180.0)
 
 
 def test_check_anchor_geometry_can_raise_instead():
@@ -358,7 +391,7 @@ def test_zero_force_constant_rejected_with_an_explanation():
 
 
 def test_restraints_json_round_trip(tmp_path):
-    c = boresch_correction(**REF)
+    c = boresch_correction(**REF, T=LEGACY_T)
     anchors = {
         "protein": [
             {"index": 4373, "resname": "LEU", "resid": 1947, "name": "CD1"},
