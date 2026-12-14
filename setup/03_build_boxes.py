@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Build the complex and water legs with tleap, then convert to GROMACS.
+
+Both legs get the **same** force field, the same box shape, the same padding and
+the same salt concentration. That is not tidiness: the water leg is subtracted
+from the complex leg, so anything that differs between them has to be a real
+physical difference and not a setup difference.
+
+Force field (docs/PROTOCOL_GUIDE.md, "the only 2 decisions for the pilot"):
+``leaprc.protein.ff14SB`` + ``leaprc.water.tip3p`` + ``leaprc.gaff2``.
+
+Salt. tleap cannot be told "0.15 M" directly, so the number of NaCl pairs is
+computed from the number of waters actually placed:
+
+    N_pairs = round(0.15 mol/L * n_water / 55.34 mol/L)
+
+using the molarity of pure water, which is the standard way of turning a
+concentration into a count for a fixed-volume box. That needs the water count,
+which needs the box, so this script runs tleap **twice**: once to build and
+count, once to build with the ions in. The first pass is cheap.
+
+Neutralisation happens before the salt, and the counter-ions are counted
+separately from the salt pairs, so the report can say which is which.
+
+Usage
+-----
+    python setup/03_build_boxes.py --protein protein_prepared.pdb \
+        --ligand-mol2 LIG.mol2 --ligand-frcmod LIG.frcmod --resname LIG \
+        --padding 12.0 --salt-molar 0.15 --outdir 03_boxes
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+#: Molarity of pure water at ~298 K, used to convert concentration to ion counts.
+WATER_MOLARITY = 55.34
+
+
+def need(exe: str) -> str:
+    path = shutil.which(exe)
+    if not path:
+        sys.exit(f"ERROR: {exe} not found on PATH. conda activate abfe-setup (setup/ENVIRONMENT.md).")
+    return path
+
+
+def run(cmd: list[str], cwd: Path, log: Path) -> str:
+    print(f"  $ {' '.join(cmd)}")
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    log.write_text(f"$ {' '.join(cmd)}\n\n--- stdout ---\n{res.stdout}\n--- stderr ---\n{res.stderr}\n")
+    if res.returncode != 0:
+        sys.exit(
+            f"ERROR: {cmd[0]} exited {res.returncode}. Full output in {log}.\n"
+            + "\n".join((res.stdout + res.stderr).splitlines()[-25:])
+        )
+    return res.stdout + res.stderr
+
+
+def leap_header(resname: str, mol2: Path, frcmod: Path) -> str:
+    return f"""\
+source leaprc.protein.ff14SB
+source leaprc.water.tip3p
+source leaprc.gaff2
+loadamberparams {frcmod.resolve()}
+{resname} = loadmol2 {mol2.resolve()}
+"""
+
+
+def parse_leap_counts(out: str, label: str) -> dict:
+    """Pull the things we must report out of tleap's chatter.
+
+    tleap is not machine friendly, so every number taken from it is also
+    re-derived from the written files later. This is for the log, not for truth.
+    """
+    info: dict = {"label": label}
+    m = re.search(r"Total unperturbed charge:\s*(-?[\d.]+)", out)
+    if m:
+        info["charge_before_ions"] = float(m.group(1))
+    waters = re.findall(r"Added (\d+) residues", out)
+    if waters:
+        info["residues_added"] = [int(w) for w in waters]
+    return info
+
+
+def count_from_prmtop(prmtop: Path) -> dict:
+    """Atom and residue counts straight from the prmtop, which is the real answer."""
+    text = prmtop.read_text()
+
+    def flag(name: str) -> list[str]:
+        m = re.search(rf"%FLAG {name}\s*\n%FORMAT\([^)]*\)\s*\n(.*?)(?=%FLAG|\Z)", text, re.S)
+        return m.group(1).split() if m else []
+
+    pointers = flag("POINTERS")
+    natom = int(pointers[0]) if pointers else 0
+    nres = int(pointers[11]) if len(pointers) > 11 else 0
+    labels = flag("RESIDUE_LABEL")
+    counts: dict[str, int] = {}
+    for lab in labels:
+        counts[lab] = counts.get(lab, 0) + 1
+    return {"atoms": natom, "residues": nres, "residue_counts": counts}
+
+
+def box_from_inpcrd(inpcrd: Path) -> list[float]:
+    """Last line of an inpcrd with a box is 3 lengths + 3 angles (Angstrom, degrees)."""
+    lines = [l for l in inpcrd.read_text().splitlines() if l.strip()]
+    vals = lines[-1].split()
+    if len(vals) != 6:
+        return []
+    return [float(v) for v in vals]
+
+
+def build(
+    outdir: Path,
+    name: str,
+    resname: str,
+    mol2: Path,
+    frcmod: Path,
+    protein: Path | None,
+    padding: float,
+    na: int,
+    cl: int,
+    logs: Path,
+) -> tuple[Path, Path, str]:
+    """One tleap build. ``na``/``cl`` are explicit counts; 0 means 'just neutralise'."""
+    script = outdir / f"leap_{name}.in"
+    body = leap_header(resname, mol2, frcmod)
+    if protein is not None:
+        body += f"prot = loadpdb {protein.resolve()}\n"
+        body += f"sys = combine {{ prot {resname} }}\n"
+    else:
+        body += f"sys = combine {{ {resname} }}\n"
+
+    body += f"solvateOct sys TIP3PBOX {padding}\n"
+    # Neutralise first. addIons with count 0 means "add just enough".
+    body += "addIons sys Na+ 0\naddIons sys Cl- 0\n"
+    if na or cl:
+        # Then the salt, as explicit pairs, placed randomly in the solvent.
+        if na:
+            body += f"addIonsRand sys Na+ {na}\n"
+        if cl:
+            body += f"addIonsRand sys Cl- {cl}\n"
+    body += f"""\
+check sys
+charge sys
+saveamberparm sys {name}.prmtop {name}.inpcrd
+savepdb sys {name}.pdb
+quit
+"""
+    script.write_text(body)
+    out = run(["tleap", "-f", script.name], cwd=outdir, log=logs / f"tleap_{name}.log")
+    return outdir / f"{name}.prmtop", outdir / f"{name}.inpcrd", out
+
+
+def convert_to_gromacs(prmtop: Path, inpcrd: Path, outdir: Path, name: str, logs: Path) -> tuple[Path, Path]:
+    """Amber -> GROMACS with ParmEd, which keeps one moleculetype per molecule."""
+    try:
+        import parmed as pmd
+    except ImportError:
+        sys.exit("ERROR: ParmEd not available (it ships with AmberTools). conda activate abfe-setup.")
+
+    print(f"  ParmEd: {prmtop.name} -> {name}.top / {name}.gro")
+    struct = pmd.load_file(str(prmtop), str(inpcrd))
+    top = outdir / f"{name}.top"
+    gro = outdir / f"{name}.gro"
+    struct.save(str(top), overwrite=True)
+    struct.save(str(gro), overwrite=True)
+    (logs / f"parmed_{name}.log").write_text(
+        f"ParmEd {pmd.__version__}\n{prmtop} + {inpcrd} -> {top}, {gro}\n"
+        f"atoms={len(struct.atoms)} residues={len(struct.residues)}\n"
+        f"box={struct.box}\n"
+    )
+    return top, gro
+
+
+def check_ligand_moleculetype(top: Path, resname: str) -> dict:
+    """The two things the lambda schedule depends on.
+
+    1. The ligand must be **its own** ``[ moleculetype ]``: that name is what
+       goes in ``couple-moltype``, and GROMACS decouples a moleculetype, not a
+       residue. If the ligand were merged into the protein moleculetype there
+       would be nothing to name.
+    2. The ligand moleculetype must have **no B-state bonded parameters**.
+       ``bonded-lambdas`` scales every bonded term that has distinct A and B
+       parameters, so if the ligand carried any, they would be switched along
+       with the Boresch restraints and the restraint phase would silently be
+       doing something else as well. (PROTOCOL.md section 4, the [ASSUMPTION]
+       that says "checked in setup" -- this is that check.)
+    """
+    text = top.read_text()
+    blocks = re.split(r"^\[\s*moleculetype\s*\]\s*$", text, flags=re.M)
+    names: list[str] = []
+    ligand_block: str | None = None
+    for blk in blocks[1:]:
+        for line in blk.splitlines():
+            s = line.strip()
+            if not s or s.startswith((";", "#")):
+                continue
+            mt = s.split()[0]
+            names.append(mt)
+            if mt == resname or resname in mt:
+                ligand_block = blk
+            break
+
+    result = {"moleculetypes": names, "ligand_moleculetype": None, "b_state_bonded": []}
+    if ligand_block is None:
+        sys.exit(
+            f"ERROR: no [ moleculetype ] matching {resname!r} in {top.name}. "
+            f"Found: {names}. couple-moltype needs the ligand to be its own "
+            f"moleculetype."
+        )
+    result["ligand_moleculetype"] = next(n for n in names if n == resname or resname in n)
+
+    # Scan bonded sections of the ligand block for B-state columns.
+    bonded_sections = ("bonds", "angles", "dihedrals", "pairs", "settles", "constraints")
+    section = None
+    expected_a_cols = {"bonds": 5, "angles": 6, "dihedrals": 8}
+    for line in ligand_block.splitlines():
+        s = line.split(";")[0].strip()
+        if not s:
+            continue
+        m = re.match(r"\[\s*(\w+)\s*\]", s)
+        if m:
+            section = m.group(1)
+            continue
+        if section in bonded_sections and section in expected_a_cols:
+            ncol = len(s.split())
+            if ncol > expected_a_cols[section]:
+                result["b_state_bonded"].append(f"[{section}] {s}")
+
+    if result["b_state_bonded"]:
+        sys.exit(
+            f"ERROR: the ligand moleculetype in {top.name} has B-state bonded "
+            f"parameters:\n  " + "\n  ".join(result["b_state_bonded"][:10])
+            + "\nbonded-lambdas would scale these along with the Boresch "
+              "restraints. Remove them before running."
+        )
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--protein", required=True, type=Path)
+    p.add_argument("--ligand-mol2", required=True, type=Path)
+    p.add_argument("--ligand-frcmod", required=True, type=Path)
+    p.add_argument("--resname", default="LIG")
+    p.add_argument("--padding", type=float, default=12.0, help="Angstrom, solute to box edge")
+    p.add_argument("--salt-molar", type=float, default=0.15)
+    p.add_argument("--outdir", required=True, type=Path)
+    args = p.parse_args(argv)
+
+    need("tleap")
+    args.outdir.mkdir(parents=True, exist_ok=True)
+    logs = args.outdir / "logs"
+    logs.mkdir(exist_ok=True)
+
+    report: dict = {}
+    for name, protein in (("complex", args.protein), ("ligand", None)):
+        print(f"\n=== {name} leg ===")
+        legdir = args.outdir / name
+        legdir.mkdir(exist_ok=True)
+
+        # Pass 1: build without salt, to count the waters.
+        print("[pass 1] build and count waters")
+        pt, ic, out1 = build(legdir, f"{name}_pass1", args.resname, args.ligand_mol2,
+                             args.ligand_frcmod, protein, args.padding, 0, 0, logs)
+        c1 = count_from_prmtop(pt)
+        n_water = c1["residue_counts"].get("WAT", 0)
+        n_pairs = round(args.salt_molar * n_water / WATER_MOLARITY)
+        neutralising = {k: v for k, v in c1["residue_counts"].items() if k in ("Na+", "Cl-")}
+        print(f"         {n_water} waters -> {n_pairs} NaCl pairs for {args.salt_molar} M")
+        print(f"         neutralising ions from pass 1: {neutralising or 'none needed'}")
+
+        # Pass 2: rebuild with neutralisation + salt.
+        print("[pass 2] rebuild with neutralising ions + salt")
+        pt, ic, out2 = build(legdir, name, args.resname, args.ligand_mol2,
+                             args.ligand_frcmod, protein, args.padding, n_pairs, n_pairs, logs)
+        counts = count_from_prmtop(pt)
+        box = box_from_inpcrd(ic)
+
+        top, gro = convert_to_gromacs(pt, ic, legdir, name, logs)
+        mt = check_ligand_moleculetype(top, args.resname)
+
+        print(f"         atoms: {counts['atoms']}  residues: {counts['residues']}")
+        print(f"         box (A, deg): {['%.2f' % b for b in box]}")
+        print(f"         moleculetypes: {mt['moleculetypes']}")
+        print(f"         ligand moleculetype: {mt['ligand_moleculetype']}  "
+              f"(no B-state bonded parameters)")
+
+        report[name] = {
+            "counts": counts,
+            "box_A_deg": box,
+            "n_water": counts["residue_counts"].get("WAT", 0),
+            "salt_pairs_requested": n_pairs,
+            "leap": parse_leap_counts(out2, name),
+            "moleculetype": mt,
+            "top": str(top),
+            "gro": str(gro),
+        }
+
+    import json
+    (args.outdir / "build_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"\nreport: {args.outdir / 'build_report.json'}")
+    print(f"\ncouple-moltype for the mdp files: {report['complex']['moleculetype']['ligand_moleculetype']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

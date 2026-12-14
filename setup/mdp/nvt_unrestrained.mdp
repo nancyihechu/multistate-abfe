@@ -1,0 +1,51 @@
+; nvt_unrestrained.mdp -- 100 ps NVT with solute position restraints
+; Plain MD: NO free-energy block.
+; Position restraints hold the solute while the water relaxes around it, so the
+; protein does not move before the box has settled.
+define                   = -DPOSRES
+integrator               = sd            ; Langevin (PROTOCOL.md section 7)
+tinit                    = 0
+dt                       = 0.002
+nsteps                   = 50000         ; 100 ps
+nstcomm                  = 100
+comm-mode                = Linear
+; Output
+nstxout                  = 0
+nstvout                  = 0
+nstfout                  = 0
+nstlog                   = 5000
+nstenergy                = 5000
+nstxout-compressed       = 5000
+; Neighbour searching and short-range non-bonded
+cutoff-scheme            = verlet
+nstlist                  = 100
+pbc                      = xyz
+verlet-buffer-tolerance  = 0.005
+; Electrostatics
+coulombtype              = PME
+rcoulomb                 = 1.2
+pme-order                = 4
+fourierspacing           = 0.16
+ewald-rtol               = 1e-5
+; van der Waals
+vdwtype                  = cutoff
+vdw-modifier             = potential-switch
+rvdw-switch              = 1.0
+rvdw                     = 1.2
+DispCorr                 = EnerPres
+; Temperature -- handled by the sd integrator
+tc-grps                  = system
+tau-t                    = 1.0
+ref-t                    = 298
+ld-seed                  = -1
+gen-vel                  = yes
+gen-temp                 = 298
+gen-seed                 = -1
+; No pressure coupling in NVT
+pcoupl                   = no
+; Constraints
+constraints              = h-bonds
+constraint-algorithm     = lincs
+lincs-order              = 4
+lincs-iter               = 1
+continuation             = no
