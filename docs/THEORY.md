@@ -310,6 +310,30 @@ The reference state has $\sigma_{G^{\text{sol}}} = 0$ by construction and drops 
 sum. For a pKa-derived offset, $\sigma_{G^{\text{sol}}} = \ln(10)\,k_BT\,\sigma_{pK_a}$, exactly
 (the map is linear).
 
+**When the offsets are not independent.** The formula above assumes each offset has its own,
+independent error. That is false whenever **one pKa feeds more than one offset**: two tautomers of
+the same cation, or every joint state `cation|Asp32H`, `cation|Asp228H`, ... built from one ligand
+state (section 7.2). There is only one cation pKa, so if it is really 0.5 units higher, *all* of
+those offsets move together, in the same direction, at the same time.
+
+The fix is to propagate each independent *source* of error (each pKa), not each offset. Write the
+shift of offset $i$ per $+1\sigma$ of source $k$ as a loading $L_{ik}$ (for a pKa,
+$L_{ik} = -\delta_H \ln(10)\,k_BT\,\sigma_{pK_a}$). Then
+
+$$
+\sigma^2_{\text{offsets}} = \sum_k \Big(\sum_i (p_i - w_i)\, L_{ik}\Big)^2
+= d^{\mathsf T} C\, d, \qquad d_i = p_i - w_i,\quad C = L L^{\mathsf T}
+$$
+
+In words: for each pKa, **add up its effect on every state first, then square.** Squaring first
+(the independent formula) throws away cancellations. The clean example: if binding depends only on
+the protein state, then the ligand marginal is not reweighted, $\sum_j (p_{ij} - w_{ij}) = 0$, and
+the ligand pKa cannot change $\Delta G^{\text{eff}}$ at all. The true error from it is 0. The
+independent formula reports ~0.8 kcal/mol for that case (`tests/test_multistate.py` pins both).
+In code, states declare shared sources by name (`State.offset_err_sources`,
+`pka_error_source()`), `join_states()` carries them into the joint grid, and both the analytic
+sigma and the Monte Carlo draw one value per source, not one per offset.
+
 **Two consequences worth stating out loud.**
 
 *A state with low bound population barely affects the combined error.* The weight on
