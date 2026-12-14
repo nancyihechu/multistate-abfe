@@ -60,8 +60,8 @@ works now and takes under a second.)*
 
 ## Reproduce the simulations
 
-*(pending — see [docs/PROTOCOL.md](docs/PROTOCOL.md) for the exact protocol, Slurm instructions and
-expected wall time per window on one GPU.)*
+*(pending — [docs/PROTOCOL.md](docs/PROTOCOL.md) is a draft (v0.1): settings, open decisions and a
+Slurm template. Wall time per window is measured in the T4L pilot and is not filled in yet.)*
 
 ## Build order
 
