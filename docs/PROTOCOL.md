@@ -77,7 +77,7 @@ water legs are reused.
 | protein force field | **not chosen** | **[OPEN]** (§11, item 4) |
 | ligand force field | **not chosen**; must be one open-source route applied identically to every microstate | **[OPEN]** (§11, item 4) |
 | water model | must be the one the protein force field was fitted with | **[OPEN]**, follows the force field |
-| box | dodecahedron, ≥ 1.2 nm from solute to box edge in **both** legs | **[PROPOSED]**; same padding in both legs keeps the PME environment comparable |
+| box | truncated octahedron (tleap `solvateOct`), ≥ 1.2 nm from solute to box edge in **both** legs | **[PROPOSED]**; same padding in both legs keeps the PME environment comparable |
 | ions | neutralise, then 0.15 M NaCl | **[PROPOSED]** |
 | protein protonation | fixed per protein state (`config/states.yaml`, `protein_state_sets`); all other titratable residues at the assay pH with the same tool for every system, tool and version recorded | **[PROPOSED]** |
 | ligand microstates | one topology per microstate in `config/states.yaml`, parametrised separately (charges are recomputed for each protonation state, not edited by hand) | **[PROPOSED]** |
