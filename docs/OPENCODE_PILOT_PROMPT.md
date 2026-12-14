@@ -18,14 +18,13 @@ You paste the prompt below into OpenCode on Hellbender. OpenCode will:
 7. **STOP and report.** It does **not** launch the full production run. You and I look at the report
    first, and you decide.
 
-**Before you paste:** pick the ligand from the shortlist and replace the placeholder
-`<<LIGAND>>` / `<<PDB_ID>>` in the prompt.
+**Ligand chosen (2026-12-14): phenol, PDB 1LI2.** The prompt below is filled in and ready to paste.
 
 ### Ligand shortlist (from Boyce et al. 2009, *J. Mol. Biol.* 394:747, [doi](https://doi.org/10.1016/j.jmb.2009.09.049))
 
 | ligand | PDB | measured ΔG (kcal/mol) | why it is a good pilot |
 |---|---|---|---|
-| **phenol** (recommended) | 1LI2 | −5.24 (no error reported) | smallest, rigid, neutral at the assay pH, the classic reference ligand for this cavity |
+| **phenol** (CHOSEN) | 1LI2 | −5.24 (no error reported) | smallest, rigid, neutral at the assay pH, the classic reference ligand for this cavity |
 | catechol | 1XEP | −4.16 ± 0.03 | rigid and neutral, with two OH groups, so it tests polar contacts more |
 | thieno[3,2-b]thiophene | 3HUQ | −4.67 ± 0.17 | completely rigid (no rotatable bonds), has a proper ITC error bar |
 
@@ -43,8 +42,8 @@ You are working on Hellbender (University of Missouri HPC, SLURM, GPU GROMACS) f
 project. Goal: set up and smoke-test a SINGLE-STATE ABFE pilot for one neutral ligand in T4 lysozyme
 L99A/M102Q. Do NOT launch production runs. At the end, STOP and write a report.
 
-LIGAND = <<LIGAND>>        (e.g. phenol)
-PDB_ID = <<PDB_ID>>        (e.g. 1LI2)
+LIGAND = phenol
+PDB_ID = 1LI2
 REPO   = /cluster/pixstor/dkhf3-lab/users/nancy/multistate-abfe
 BRANCH = claude/project-thread-l39g73   (use main instead if PR #2 has been merged)
 
