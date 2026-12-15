@@ -921,3 +921,10 @@ should be kept.
   separate the two effects.
 * Not done: the `_w401` ligand-side windows were not regenerated (the ligand
   leg is unaffected by design), no production, no A100 timing.
+
+### 12.3 Points to check
+
+* The ligand pose RMSD maximum is 1.93 Å, 0.07 Å under the 2 Å threshold.
+* The Boresch ligand anchors changed (C6/C1/C2 instead of C5/C6/C1); the
+  protein anchors are unchanged. ΔG_confine moved only from +7.162 to
+  +7.199 kcal/mol, but r₀, θ_A and θ_B differ (see 12.1).
