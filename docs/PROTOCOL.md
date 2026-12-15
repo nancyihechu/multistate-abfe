@@ -79,6 +79,7 @@ water legs are reused.
 | water model | must be the one the protein force field was fitted with | **[OPEN]**, follows the force field |
 | box | truncated octahedron (tleap `solvateOct`), ≥ 1.2 nm from solute to box edge in **both** legs | **[PROPOSED]**; same padding in both legs keeps the PME environment comparable |
 | ions | neutralise, then 0.15 M NaCl | **[PROPOSED]** |
+| crystal waters | all removed by `setup/01_prepare_protein.py` by default | **[PILOT, under test]** a separate `_w401` complex build keeps crystal water HOH 401 (the water bridging phenol O1 and Gln102 OE1 in 1LI2). Under test only; the decided protocol is unchanged. See `docs/PILOT_SETUP_REPORT.md` §12. |
 | protein protonation | fixed per protein state (`config/states.yaml`, `protein_state_sets`); all other titratable residues at the assay pH with the same tool for every system, tool and version recorded | **[PROPOSED]** |
 | ligand microstates | one topology per microstate in `config/states.yaml`, parametrised separately (charges are recomputed for each protonation state, not edited by hand) | **[PROPOSED]** |
 

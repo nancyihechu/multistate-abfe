@@ -1,6 +1,6 @@
 # T4 lysozyme L99A/M102Q + phenol — single-state ABFE pilot setup
 
-**Status: 10 ns trajectory complete; pose and restraint checks passed; all 54
+**Status: 10 ns trajectory complete (§12: a `_w401` rebuild is also complete); pose and restraint checks passed; all 54
 windows passed preprocessing. A100 timing and GPU-hour projection pending.**
 No production ABFE was launched. 2026-12-15 follow-ups in §11.
 Date: 2026-12-14. Host: Hellbender (University of Missouri), SLURM, `gpu` partition.
@@ -723,3 +723,201 @@ for the whole run.
 
 Outputs: `04_equil_l40s/bridge_water.csv` (time_ps, n_bridge, bridge_resid,
 d_phenolO_gln, n_water_near_O) and `04_equil_l40s/bridge_water.png`.
+
+---
+
+## 12. Rebuild with crystal water 401 kept
+
+Complex leg only; the ligand (water) leg is untouched. Nothing from the earlier
+build was overwritten: all new files are in `_w401` directories under
+`abfe-pilot/`. No production ABFE, no installs, no compiles, `-maxwarn 0`
+throughout. The §10/§11 run used `03_boxes/`, `04_equil_l40s/`,
+`05_restraints/`, `03_windows/`; those are unchanged.
+
+Everything else was kept the same: ff14SB/TIP3P, the same `LIG.mol2` and
+`LIG.frcmod`, truncated octahedron, 12 Å padding, 0.15 M NaCl,
+`vdw-modifier = potential-shift`, 298 K, module
+`gromacs/2022.5_gcc_9.5.0_openmpi_4.1.5_cuda`.
+
+### 12.1 Measured results
+
+#### Setup (task 1)
+
+`setup/01_prepare_protein.py --keep-water 401 --out-waters` (repeatable, chain A).
+Without the option the output is byte-identical to the existing
+`protein_raw.pdb` and `ligand_noH.pdb` (md5 checked). The kept water is written
+to `01_structure_w401/water_401.pdb`, not into the protein file.
+
+| HOH 401 in 1LI2 | value |
+|---|---|
+| altlocs | none |
+| occupancy | 1.00 |
+| B-factor | 59.96 Å² |
+| distance to phenol O1 | 2.99 Å |
+| distance to Gln102 OE1 | 3.01 Å |
+| distance to Gln102 NE2 | 3.50 Å |
+| other crystal waters within 5 Å of the ligand | **none** |
+
+`setup/03_build_boxes.py` gained `--waters` and `--legs`; `sys = combine { prot
+LIG xwat }`. tleap loaded the water as one atom and added 2 hydrogens ("Leap
+added 2 missing atoms"). The result is TIP3P `WAT` (O/H1/H2, 3 atoms in the
+prmtop). Water 401 is `WAT 217`, **oxygen GROMACS index 2669**; it reproduces
+the crystal distances (2.99 Å to phenol O1, 3.01 Å to Gln102 OE1).
+Position restraints from `03b_add_posres.py` cover protein (1291 heavy atoms)
+and ligand (7); **water 401 has no position restraint** (it is solvent, in the
+`WAT` moleculetype).
+
+| `03_boxes_w401/complex/` | new (w401) | old (§5) |
+|---|---:|---:|
+| total atoms | **27 145** | 27 142 |
+| residues | 8 375 | 8 374 |
+| waters | **8 159** (incl. WAT 217) | 8 158 |
+| Na⁺ | 22 | 22 |
+| Cl⁻ | 31 (9 neutralising + 22 salt) | 31 |
+| box | 73.78 Å, 109.47° | 73.78 Å, 109.47° |
+| moleculetypes | `system1`, `LIG`, `Cl-`, `Na+`, `WAT` | same |
+| net charge | 0 (tleap, before ions −0.0; ions 22 − 31 = −9 cancels protein +9) | 0 |
+
+`LIG` is still its own moleculetype with **no B-state bonded parameters**, and
+ligand atoms are still **2603–2615** (13 atoms; O1 = 2609). After fitting on
+protein Cα the new and old starting coordinates differ by 0.007 Å (protein Cα)
+and 0.007 Å RMSD (ligand; max atom 0.012 Å).
+
+One thing a reader could trip on: tleap's `solvateOct` replaced no crystal
+water and kept WAT 217 in place, but it changes which random bulk waters/ions
+are placed, so the ions sit at different positions from the old build. The salt
+count (22 pairs) came out the same from 8 203 waters in pass 1.
+
+#### Equilibration and 10 ns (task 2)
+
+`WORKDIR=04_equil_w401 run/equilibrate_complex.sh`; same mdps as the
+regenerated set. One uninterrupted allocation, 8 CPU threads, one GPU:
+**NVIDIA L40S, node g035, driver 610.57.04**. Checkpoint verified at step
+5,000,000 (10,000 ps).
+
+| stage | result | rate |
+|---|---|---:|
+| EM | converged in 706 steps, Fmax 887 kJ mol⁻¹ nm⁻¹ | n/a |
+| NVT 100 ps | complete | 181.870 ns/day |
+| NPT 1 ns | complete | 188.653 ns/day |
+| unrestrained 10 ns | complete, 1,001 frames, 10 ps apart | 198.572 ns/day |
+
+Whole-molecule trajectory: `gmx_mpi trjconv -pbc mol -ur compact -center`
+(centre on Protein, output System) → `04_equil_w401/md10_whole.xtc`.
+
+#### Does water 401 stay? (task 3)
+
+`run/check_bridge_water.py --track-water-index 2669`; cutoff 3.5 Å, minimum
+image. Phenol O = `O1` (index 2609); Gln102 OE1 was the closer partner in all
+1,001 frames. Outputs: `04_equil_w401/bridge_water_w401.csv` and `.png`.
+
+| quantity | whole | first 5 ns | last 5 ns |
+|---|---:|---:|---:|
+| WAT 217 (HOH 401) within 3.5 Å of both phenol O1 and Gln102 | **46.9 %** (469/1,001) | 42.5 % | 51.2 % |
+| ≥ 1 bridging water, any water | 47.0 % | 42.5 % | 51.4 % |
+| WAT 217 within 3.5 Å of phenol O1 | 83.0 % | 81.6 % | 84.4 % |
+| WAT 217 within 3.5 Å of Gln102 | 52.4 % | 48.1 % | 56.8 % |
+| phenol O1 – Gln102, mean (min / max) | 2.78 Å (2.42 / 5.56) | 2.80 (2.42 / 5.56) | 2.76 (2.48 / 5.30) |
+| phenol O1 – Gln102 < 3.5 Å | 97.7 % | 97.0 % | 98.4 % |
+
+| tracked water | value |
+|---|---|
+| position at end of NPT (frame 0, 0 ps; not restrained) | 2.81 Å from phenol O1, 3.74 Å from Gln102 OE1 → **not bridging** by the 3.5 Å definition |
+| first frame > 3.5 Å from phenol O1 | 320 ps |
+| returns after leaving | **yes**, first at 330 ps; 445 later bridging frames |
+| longest continuous bridging stretch | 230 ps (5,380–5,600 ps) |
+| number of separate bridging stretches | 198 (median 20 ps) |
+| WAT 217 – phenol O1 distance | mean 3.19 Å, min 2.58, max 5.03 (1 frame > 5 Å) |
+| WAT 217 – Gln102 distance | mean 3.56 Å, min 2.52, max 5.34 |
+| different water in the site | **yes, 1 frame**: WAT 2320 at 9,020 ps; it never bridged at any other time |
+
+Frames are 10 ps apart, so the 20 ps median stretch is two frames and shorter
+excursions could be missed.
+
+#### Pose and Boresch anchors (task 4)
+
+`run/check_pose.py` against `03_boxes_w401/complex/complex.gro`, fit on 162 Cα,
+7 ligand heavy atoms: **mean 0.73 Å, max 1.93 Å, last frame 0.65 Å; final half
+mean 0.75 Å, max 1.93 Å**. 0/1,001 above the 2 Å threshold (old run: mean 0.81,
+max 1.63). The maximum is 0.07 Å below the threshold.
+
+`setup/04_place_restraints.py` on the new trajectory, output
+`05_restraints_w401/`. **The anchors are not the same.** The protein anchors
+are identical; the ligand anchors differ (same three atoms in a different
+order, with C2 replacing C5):
+
+| | old (`05_restraints/`) | new (`05_restraints_w401/`) |
+|---|---|---|
+| L1 / L2 / L3 | C5 (2607) / C6 (2608) / C1 (2603) | **C6 (2608) / C1 (2603) / C2 (2604)** |
+| P1 / P2 / P3 | Ala99 CA (1564) / Ala99 C (1570) / Ile100 N (1572) | same |
+
+Library warnings were the same two as before (cutoff expanded to 6 Å;
+deprecated `rmsf`); no anchor geometry warnings.
+
+| coordinate | old mean (SD) | new mean (SD) |
+|---|---:|---:|
+| r₀ | 0.3948 nm (0.02245 nm) | **0.3674 nm (0.0192 nm)** |
+| θ_A | 82.94° (5.72°) | **93.86° (6.02°)** |
+| θ_B | 66.87° (6.44°) | **96.88° (9.14°)** |
+| dihedral 1 | 99.82° (8.68°) | 97.34° (7.84°) |
+| dihedral 2 | 122.02° (6.16°) | −178.95° (6.69°) |
+| dihedral 3 | 135.58° (7.77°) | 151.32° (7.84°) |
+| **ΔG_confine, 298 K** | **+7.162 kcal/mol** | **+7.199 kcal/mol** |
+
+The six numbers are not directly comparable term by term, because L1/L2/L3 are
+different atoms (so r₀, θ_B and dihedrals 1–2 describe different geometry);
+only the P1/P2/P3 side matches. ΔG_confine changed by +0.037 kcal/mol.
+Cross-check, MDRestraintsGenerator `standard_state()` on its representative
+frame (zero-based 665): −7.222265; project code −7.222258 kcal/mol.
+
+#### Windows and grompp (task 5)
+
+`setup/05_write_windows.py --legs complex` → `03_windows_w401/complex/` (34
+windows × 4 stages = 136 mdps); the mdps are byte-identical to the old complex
+set (`diff -rq` empty). `run/grompp_all.sh` with
+`03_boxes_w401/complex/complex_restrained.top` (includes
+`05_restraints_w401/boresch_intermolecular.itp`), `-maxwarn 0`:
+
+| stage | windows | failed | WARNINGs | NOTEs |
+|---|---:|---:|---:|---:|
+| em | 34 | 0 | 0 | 34 |
+| nvt | 34 | 0 | 0 | 34 |
+| npt | 34 | 0 | 0 | 0 |
+| prod | 34 | 0 | 0 | 0 |
+| **total** | **136** | **0** | **0** | **68** |
+
+Expected 0 / 0 / 68: matched. **No new note**; the two note texts are
+identical to §6/§11.2 (34 × "For proper sampling of the (nearly) decoupled
+state, stochastic dynamics…" and 34 × "Removing center of mass motion in the
+presence of position restraints…"). The `prod.33` tpr shows `natoms = 27145`,
+`vdw-modifier = Potential-shift`, `rvdw-switch = 0`, and
+`bIntermolecularInteractions = true`.
+
+### 12.2 Interpretation
+
+Kept separate from the numbers above; no recommendation on whether HOH 401
+should be kept.
+
+* In the `_w401` run WAT 217 was within 3.5 Å of both phenol O1 and Gln102 in
+  47 % of frames, with 42.5 % in the first half and 51.2 % in the second, so
+  the occupancy did not decay over 10 ns. It left the site by 320 ps and came
+  back at 330 ps, so this is a water exchanging at the site, not a fixed one.
+* In the earlier run (water removed) the site was never occupied in 10 ns
+  (§11.3). Both are single 10 ns trajectories with different random ion and
+  bulk-water placement, so they are single samples.
+* The direct phenol O1 – Gln102 distance was 2.78 Å mean, 97.7 % < 3.5 Å in
+  the `_w401` run, versus 2.80 Å, 99.8 % in §11.3. The direct contact is kept
+  in both; the largest excursion (5.56 Å) happened only with water 401 present.
+* Ligand pose RMSD against the crystal is slightly lower with water 401
+  (mean 0.73 vs 0.81 Å) but the maximum is closer to the 2 Å threshold
+  (1.93 vs 1.63 Å).
+* The Boresch ligand anchors changed. The RMSF ranking and the candidate
+  scoring are trajectory-dependent, so any change to the dynamics can move
+  them; this changes r₀ by 0.027 nm and θ_A, θ_B by 11° and 30°, but ΔG_confine
+  by only 0.037 kcal/mol. Which anchor set is preferable was not assessed.
+* Caveat on §10 versus §12: the earlier 10 ns run used `potential-switch`;
+  the `_w401` run uses `potential-shift`. The two trajectories therefore differ
+  in both the water and the vdW treatment, and the comparison above cannot
+  separate the two effects.
+* Not done: the `_w401` ligand-side windows were not regenerated (the ligand
+  leg is unaffected by design), no production, no A100 timing.

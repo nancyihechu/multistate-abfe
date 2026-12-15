@@ -22,11 +22,22 @@ count, once to build with the ions in. The first pass is cheap.
 Neutralisation happens before the salt, and the counter-ions are counted
 separately from the salt pairs, so the report can say which is which.
 
+Crystal waters. ``--waters`` loads a PDB of waters to keep (written by
+``setup/01_prepare_protein.py --keep-water``) and combines it **after** the
+ligand, ``sys = combine { prot LIG xwat }``, so the ligand keeps the atom
+indices it would have had without the extra water. tleap types each as TIP3P
+``WAT`` and adds its hydrogens; the report checks that from the prmtop. Salt
+counting is unchanged: the kept water is one of the waters in the count.
+
 Usage
 -----
     python setup/03_build_boxes.py --protein protein_prepared.pdb \
         --ligand-mol2 LIG.mol2 --ligand-frcmod LIG.frcmod --resname LIG \
         --padding 12.0 --salt-molar 0.15 --outdir 03_boxes
+
+    # complex leg only, with crystal water 401 kept:
+    python setup/03_build_boxes.py ... --outdir 03_boxes_w401 \
+        --waters water_401.pdb --legs complex
 """
 
 from __future__ import annotations
@@ -125,13 +136,18 @@ def build(
     na: int,
     cl: int,
     logs: Path,
+    waters: Path | None = None,
 ) -> tuple[Path, Path, str]:
     """One tleap build. ``na``/``cl`` are explicit counts; 0 means 'just neutralise'."""
     script = outdir / f"leap_{name}.in"
     body = leap_header(resname, mol2, frcmod)
     if protein is not None:
         body += f"prot = loadpdb {protein.resolve()}\n"
-        body += f"sys = combine {{ prot {resname} }}\n"
+        if waters is not None:
+            body += f"xwat = loadpdb {waters.resolve()}\n"
+            body += f"sys = combine {{ prot {resname} xwat }}\n"
+        else:
+            body += f"sys = combine {{ prot {resname} }}\n"
     else:
         body += f"sys = combine {{ {resname} }}\n"
 
@@ -242,6 +258,94 @@ def check_ligand_moleculetype(top: Path, resname: str) -> dict:
     return result
 
 
+def ligand_indices(gro: Path, resname: str) -> dict:
+    """1-based GROMACS atom indices of the ligand, read from the converted .gro."""
+    lines = gro.read_text().splitlines()
+    n_atoms = int(lines[1])
+    idx = []
+    for i, line in enumerate(lines[2:2 + n_atoms], start=1):
+        if line[5:10].strip() == resname:
+            idx.append(i)
+    if not idx:
+        sys.exit(f"ERROR: no {resname} atoms in {gro.name}")
+    return {"first_gromacs_1based": idx[0], "last_gromacs_1based": idx[-1], "n_atoms": len(idx)}
+
+
+def check_kept_water(pdb: Path, prmtop: Path) -> dict:
+    """Confirm tleap typed the kept crystal water as TIP3P and added its hydrogens.
+
+    tleap rewrites ``HOH`` as the TIP3P water residue ``WAT`` and fills in the two
+    missing hydrogens from the template. This is checked on tleap's own PDB
+    output (unwrapped, unlike the ParmEd .gro, which is wrapped into the box) and
+    cross-checked against the prmtop for that residue's atom count.
+
+    The kept water is identified by geometry in the system's own frame: it is the
+    water oxygen closest to the phenol oxygen, and it must reproduce the crystal
+    distances to phenol O1 (~2.99 A) and Gln102 OE1 (~3.01 A).
+    """
+    lig_o = None
+    gln = {}
+    wat: dict[int, list[tuple[str, tuple[float, float, float]]]] = {}
+    for line in pdb.read_text().splitlines():
+        if not line.startswith(("ATOM", "HETATM")):
+            continue
+        rn = line[17:20].strip()
+        name = line[12:16].strip()
+        resid = int(line[22:26])
+        xyz = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
+        if rn == "LIG" and name == "O1":
+            lig_o = xyz
+        elif rn == "GLN" and resid == 102 and name in ("OE1", "NE2"):
+            gln[name] = xyz
+        elif rn == "WAT":
+            wat.setdefault(resid, []).append((name, xyz))
+    if lig_o is None:
+        sys.exit(f"ERROR: no LIG O1 in {pdb.name}")
+
+    def d(a, b):
+        return sum((u - v) ** 2 for u, v in zip(a, b, strict=True)) ** 0.5
+
+    bad = {r: len(a) for r, a in wat.items() if len(a) != 3}
+    if bad:
+        sys.exit(f"ERROR: WAT residues without 3 atoms in {pdb.name}: {bad}")
+
+    resid, dist = min(
+        ((r, d(next(x for n, x in a if n == "O"), lig_o)) for r, a in wat.items()),
+        key=lambda t: t[1],
+    )
+    names = sorted(n for n, _ in wat[resid])
+    if names != ["H1", "H2", "O"]:
+        sys.exit(f"ERROR: kept WAT {resid} has atom names {names}; expected TIP3P O/H1/H2")
+
+    # prmtop cross-check: that residue is labelled WAT and has 3 atoms.
+    text = prmtop.read_text()
+
+    def flag(name: str) -> list[str]:
+        m = re.search(rf"%FLAG {name}\s*\n%FORMAT\([^)]*\)\s*\n(.*?)(?=%FLAG|\Z)", text, re.S)
+        return m.group(1).split() if m else []
+
+    labels = flag("RESIDUE_LABEL")
+    ptr = [int(x) for x in flag("RESIDUE_POINTER")]
+    natom = int(flag("POINTERS")[0])
+    i = resid - 1
+    start = ptr[i]
+    end = ptr[i + 1] - 1 if i + 1 < len(ptr) else natom
+    if labels[i] != "WAT":
+        sys.exit(f"ERROR: prmtop residue {resid} is {labels[i]}, not WAT")
+    if end - start + 1 != 3:
+        sys.exit(f"ERROR: prmtop residue {resid} has {end - start + 1} atoms, not 3")
+
+    return {
+        "resid": resid,
+        "resname": labels[i],
+        "atoms": names,
+        "prmtop_atoms": end - start + 1,
+        "d_phenolO1_A": round(dist, 2),
+        "d_gln_OE1_A": round(d(gln["OE1"], next(x for n, x in wat[resid] if n == "O")), 2)
+        if "OE1" in gln else None,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--protein", required=True, type=Path)
@@ -251,7 +355,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--padding", type=float, default=12.0, help="Angstrom, solute to box edge")
     p.add_argument("--salt-molar", type=float, default=0.15)
     p.add_argument("--outdir", required=True, type=Path)
+    p.add_argument(
+        "--waters",
+        type=Path,
+        default=None,
+        help="PDB of crystal waters to keep (setup/01_prepare_protein.py --out-waters). "
+             "Combined after the ligand so ligand atom indices are unchanged. Complex leg only.",
+    )
+    p.add_argument(
+        "--legs",
+        nargs="+",
+        default=["complex", "ligand"],
+        choices=["complex", "ligand"],
+        help="which legs to build (default both)",
+    )
     args = p.parse_args(argv)
+
+    if args.waters is not None and "complex" not in args.legs:
+        sys.exit("ERROR: --waters only applies to the complex leg; add --legs complex.")
 
     need("tleap")
     args.outdir.mkdir(parents=True, exist_ok=True)
@@ -260,14 +381,18 @@ def main(argv: list[str] | None = None) -> int:
 
     report: dict = {}
     for name, protein in (("complex", args.protein), ("ligand", None)):
+        if name not in args.legs:
+            continue
         print(f"\n=== {name} leg ===")
         legdir = args.outdir / name
         legdir.mkdir(exist_ok=True)
 
         # Pass 1: build without salt, to count the waters.
         print("[pass 1] build and count waters")
+        leg_waters = args.waters if name == "complex" else None
         pt, ic, out1 = build(legdir, f"{name}_pass1", args.resname, args.ligand_mol2,
-                             args.ligand_frcmod, protein, args.padding, 0, 0, logs)
+                             args.ligand_frcmod, protein, args.padding, 0, 0, logs,
+                             waters=leg_waters)
         c1 = count_from_prmtop(pt)
         n_water = c1["residue_counts"].get("WAT", 0)
         n_pairs = round(args.salt_molar * n_water / WATER_MOLARITY)
@@ -278,18 +403,29 @@ def main(argv: list[str] | None = None) -> int:
         # Pass 2: rebuild with neutralisation + salt.
         print("[pass 2] rebuild with neutralising ions + salt")
         pt, ic, out2 = build(legdir, name, args.resname, args.ligand_mol2,
-                             args.ligand_frcmod, protein, args.padding, n_pairs, n_pairs, logs)
+                             args.ligand_frcmod, protein, args.padding, n_pairs, n_pairs, logs,
+                             waters=leg_waters)
         counts = count_from_prmtop(pt)
         box = box_from_inpcrd(ic)
 
         top, gro = convert_to_gromacs(pt, ic, legdir, name, logs)
         mt = check_ligand_moleculetype(top, args.resname)
+        water_check = check_kept_water(legdir / f"{name}.pdb", pt) if leg_waters is not None else None
+        lig_idx = ligand_indices(gro, args.resname)
 
         print(f"         atoms: {counts['atoms']}  residues: {counts['residues']}")
         print(f"         box (A, deg): {['%.2f' % b for b in box]}")
         print(f"         moleculetypes: {mt['moleculetypes']}")
         print(f"         ligand moleculetype: {mt['ligand_moleculetype']}  "
               f"(no B-state bonded parameters)")
+        print(f"         ligand atoms: {lig_idx['n_atoms']} at GROMACS indices "
+              f"{lig_idx['first_gromacs_1based']}-{lig_idx['last_gromacs_1based']}")
+        if water_check is not None:
+            w = water_check
+            print(f"         kept water: {w['resname']} {w['resid']} "
+                  f"{'/'.join(w['atoms'])} ({w['prmtop_atoms']} atoms in prmtop), "
+                  f"d(phenol O1) {w['d_phenolO1_A']} A, "
+                  f"d(Gln102 OE1) {w['d_gln_OE1_A']} A")
 
         report[name] = {
             "counts": counts,
@@ -298,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
             "salt_pairs_requested": n_pairs,
             "leap": parse_leap_counts(out2, name),
             "moleculetype": mt,
+            "kept_water": water_check,
+            "ligand_atom_indices": lig_idx,
             "top": str(top),
             "gro": str(gro),
         }
@@ -305,7 +443,8 @@ def main(argv: list[str] | None = None) -> int:
     import json
     (args.outdir / "build_report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"\nreport: {args.outdir / 'build_report.json'}")
-    print(f"\ncouple-moltype for the mdp files: {report['complex']['moleculetype']['ligand_moleculetype']}")
+    last = "complex" if "complex" in report else args.legs[0]
+    print(f"\ncouple-moltype for the mdp files: {report[last]['moleculetype']['ligand_moleculetype']}")
     return 0
 
 
