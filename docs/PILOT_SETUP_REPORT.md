@@ -2,9 +2,9 @@
 
 **Status: 10 ns trajectory complete; pose and restraint checks passed; all 54
 windows passed preprocessing. A100 timing and GPU-hour projection pending.**
-No production ABFE was launched.
+No production ABFE was launched. 2026-12-15 follow-ups in §11.
 Date: 2026-12-14. Host: Hellbender (University of Missouri), SLURM, `gpu` partition.
-Repo branch: `pilot/t4l-setup`, setup commits `b14bd06` and `04efe59`.
+Repo branch: `pilot/t4l-setup` (see `git log`).
 Simulation data: `/cluster/pixstor/dkhf3-lab/users/nancy/abfe-pilot/` (outside the repo).
 
 > See §10 for progress. No binding free energy has been computed. The simulation
@@ -500,7 +500,7 @@ OUTDIR="$PWD/06_speed_A100" bash ../multistate-abfe/run/speed_test.sh
    cutoff, not a potential switch. The effect on a *relative* quantity like a
    double-decoupling ΔG is largely cancelling, and `DispCorr = EnerPres` is applied,
    but I did not verify this and I did not change it. It deserves a decision before
-   production.
+   production. **Resolved 2026-12-15: switched to `potential-shift`; see §11.2.**
 4. **The hydroxyl torsion of phenol** is placed at RDKit's default geometry, not at
    the crystal H position (there is none) nor at an optimised one. It relaxes in
    EM/NVT, but the AM1-BCC charges were fitted at the as-built conformation. Same
@@ -609,3 +609,117 @@ and the mean-based `boresch_intermolecular.itp`. The library's separate
 
 **Stopped before production.** Only the A100 measurements and cost estimate
 in §8 remain. No production array was submitted.
+
+---
+
+## 11. Follow-ups 2026-12-15
+
+No production ABFE was launched. Nothing was compiled or installed. The
+trajectory from §10 was analysed as is and was **not** re-run.
+
+### 11.1 GROMACS builds available on Hellbender
+
+Read-only survey; full table in `setup/GROMACS_BUILDS.md`.
+
+There are **five** GROMACS modules, all 2022.5 or older:
+
+| module | version | CUDA | SIMD |
+|---|---|---:|---|
+| `2019.6_gcc_9.5.0_openmpi_4.1.5` | 2019.6 | no | not queried (< 2021) |
+| `2019.6_double_gcc_9.5.0_openmpi_4.1.5` | 2019.6 (double) | no | not queried (< 2021) |
+| `2022.5_gcc_9.5.0_openmpi_4.1.5_cuda` | 2022.5 | yes | **NONE** |
+| `2022.5_plumed_gcc_9.5.0_openmpi_4.1.5_cuda` | 2022.5-plumed_2.8.2 | yes | **NONE** |
+| `2022.5_plumed_gcc_9.5.0_openmpi_4.1.5` (D) | 2022.5-PLUMED_spack | no | **NONE** |
+
+All three 2021+ builds are mixed precision, Open MPI 4.1.5, FFTW 3.3.10, GNU
+9.5.0, `gmx_mpi` only, and all report **`SIMD instructions: NONE`**. The build
+flags contain no `-march`, so F1 applies to every current option, not only the
+one used in the pilot. The default module is the non-CUDA PLUMED build.
+
+No better pre-built option exists:
+
+* **Apptainer/Singularity:** the `apptainer`/`singularity` binaries exist
+  (`1.6.0-1.el8`) but there is no `apptainer` module. The one container that
+  bundles GROMACS is CHAP's analysis sandbox, whose serial `gmx` is **GROMACS
+  2016.6, single precision, no GPU, SIMD NONE** — too old for this protocol
+  (needs ≥ 2021). No GROMACS `.sif` is offered.
+* **Spack:** `/cluster/software/SPACK` is the source of the module builds, but
+  there is no `spack` module and no `spack` on `PATH`. No separate GROMACS
+  binary was found.
+
+CPU on A100 node **g006** (A100 80GB PCIe, driver 610.57.04): **Intel Xeon Gold
+6338 @ 2.00 GHz**, with **`avx2` yes** and **`avx512f` yes** (also
+`avx512dq/bw/vl/cd/vbmi/vnni/ifma/bitalg/vpopcntdq`). Both `AVX2_256` and
+`AVX_512` are valid build targets; AVX2_256 is portable, AVX-512 faster if the
+node set is homogeneous. **A custom build would be required**; none was made.
+
+### 11.2 vdW smoothing changed to `potential-shift`
+
+Decision by Nancy (2026-12-15). `vdwtype = cutoff`, `rvdw = 1.2`,
+`rcoulomb = 1.2`, PME and `DispCorr = EnerPres` are unchanged.
+
+| file | change |
+|---|---|
+| `setup/05_write_windows.py` | `nonbonded_block()` emits `potential-shift`; docstring records the reason |
+| `setup/mdp/{em,nvt,npt,prod}_unrestrained*.mdp` | same two-line change in all four |
+| `docs/PROTOCOL.md` §7 non-bonded row | now **[DECIDED 2026-12-15]** `potential-shift` |
+
+The 216 window mdp files were regenerated with `setup/05_write_windows.py`.
+A line diff against the previous set shows **exactly one distinct change, in
+all 216 files**:
+
+```
+-vdw-modifier             = potential-switch
+-rvdw-switch              = 1.0
++vdw-modifier             = potential-shift
+```
+
+`run/grompp_all.sh` then re-ran all four stages for both legs with
+`-maxwarn 0`:
+
+| leg | stages | windows each | failed | WARNINGs | NOTEs |
+|---|---|---:|---:|---:|---:|
+| ligand | em/nvt/npt/prod | 20 | 0 | 0 | 40 |
+| complex | em/nvt/npt/prod | 34 | 0 | 0 | 68 |
+| **total** | | **54** | **0** | **0** | **108** |
+
+**216/216 window-stage inputs passed and the note/warning counts are identical
+to §6**: one stochastic-dynamics note per EM (54) and one COM-removal note per
+NVT (54). No new warning or note appeared, and grompp's processed mdp files
+show `vdw-modifier = potential-shift` with `rvdw-switch = 0` (i.e. the switch
+is inactive).
+
+The §10 trajectory was produced with the previous `potential-switch` setting
+and was deliberately not repeated for this change. §11.3 therefore analyses a
+trajectory whose non-bonded settings differ from the regenerated windows.
+
+### 11.3 Is crystal water 401's site refilled?
+
+`run/check_bridge_water.py` on `04_equil_l40s/md10_whole.xtc` (1,001 frames,
+10 ps apart). The phenol oxygen was looked up as `LIG`/element O and is
+**O1, GROMACS index 2609**. Gln102 OE1/NE2 were both resolvable; **OE1 was the
+closer atom in 1,001/1,001 frames**. Waters are the 8,158 `WAT` oxygens;
+all distances are minimum-image. A bridging water is one within 3.5 Å of both
+phenol O1 and the closer Gln102 atom.
+
+| quantity | value |
+|---|---:|
+| frames with ≥1 bridging water, whole run | **0.0 %** (0/1,001) |
+| frames with ≥1 bridging water, first 5 ns | **0.0 %** (0/501) |
+| frames with ≥1 bridging water, last 5 ns | **0.0 %** (0/500) |
+| first frame with a bridging water | **none** |
+| longest continuous stretch with a bridging water | **0 ps** |
+| distinct water residues that filled the site | **0** |
+| mean phenol O1 – Gln102 distance | **2.80 Å** |
+| minimum phenol O1 – Gln102 distance | **2.42 Å** |
+| maximum phenol O1 – Gln102 distance | **4.35 Å** |
+| frames with phenol O1 – Gln102 < 3.5 Å | **99.8 %** (999/1,001) |
+| waters within 3.5 Å of phenol O1 | **0 in every frame** |
+
+There was also **no water within 6 Å** of phenol O1 in the frames checked at
+that cutoff, and in 11 frames sampled every 100th the closest water oxygen was
+8.44–9.30 Å away. The first hydration shell of the phenol oxygen stayed empty
+for the whole run.
+
+Outputs: `04_equil_l40s/bridge_water.csv` (time_ps, n_bridge, bridge_resid,
+d_phenolO_gln, n_water_near_O) and `04_equil_l40s/bridge_water.png`.

@@ -57,12 +57,14 @@ EM_NSTEPS = 50_000
 
 
 def nonbonded_block() -> str:
-    """PME + 1.2 nm cutoffs + potential-switch from 1.0 nm + DispCorr.
+    """PME + 1.2 nm cutoffs + potential-shift + DispCorr.
 
-    PROTOCOL.md section 7 [CARRIED]. These must match what the force field was
-    fitted with; ff14SB/TIP3P is normally run with a plain 1.0-1.2 nm cutoff, and
-    the potential-switch here is carried over from Nancy's earlier protocol.
-    Flagged in the pilot report as a thing to confirm rather than inherit.
+    PROTOCOL.md section 7, [DECIDED 2026-12-15]. ``vdw-modifier =
+    potential-shift`` replaces the ``potential-switch`` carried over from the
+    earlier protocol. ff14SB/TIP3P were fitted with a plain cutoff; shift is
+    GROMACS' default and the closer match to that, whereas potential-switch
+    additionally modifies the potential inside ``rvdw-switch``. There is no
+    ``rvdw-switch`` line because shift does not use one.
     """
     return """\
 ; Neighbour searching and short-range non-bonded
@@ -78,8 +80,7 @@ fourierspacing           = 0.16
 ewald-rtol               = 1e-5
 ; van der Waals
 vdwtype                  = cutoff
-vdw-modifier             = potential-switch
-rvdw-switch              = 1.0
+vdw-modifier             = potential-shift
 rvdw                     = 1.2
 DispCorr                 = EnerPres     ; long-range dispersion for E and P
 """

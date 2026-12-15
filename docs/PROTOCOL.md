@@ -219,7 +219,7 @@ Same settings for every window of both legs, except `init-lambda-state`.
 | NVT | 100 ps, `sd` integrator, 298 K, heavy-atom position restraints on solute | **[PROPOSED]** length |
 | NPT | 1 ns, `sd`, **C-rescale** barostat, 1 bar; Boresch restraints already at their window's lambda in the complex leg | **[PROPOSED]** |
 | production | `sd`, dt 2 fs, `constraints = h-bonds`, 298 K, `tau-t` 1 ps, C-rescale 1 bar, **6 ns per window** | **[DECIDED]** 6 ns, 298 K; barostat **[PROPOSED]** |
-| non-bonded | PME, `rcoulomb` 1.2 nm, `rvdw` 1.2 nm with `potential-switch` from 1.0 nm, `DispCorr = EnerPres` | **[CARRIED]**; must match what the chosen force field was fitted with |
+| non-bonded | PME, `rcoulomb` 1.2 nm, `rvdw` 1.2 nm with `vdw-modifier = potential-shift`, `DispCorr = EnerPres` | **[DECIDED 2026-12-15]** potential-shift; ff14SB/TIP3P were fitted with a plain cutoff, and shift is the GROMACS default and the closer match |
 
 **Integrator.** `sd` (Langevin) for everything. GROMACS itself warns that proper sampling of the
 nearly decoupled state needs stochastic dynamics, because a non-interacting ligand exchanges no

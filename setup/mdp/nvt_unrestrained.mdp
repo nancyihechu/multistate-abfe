@@ -29,8 +29,7 @@ fourierspacing           = 0.16
 ewald-rtol               = 1e-5
 ; van der Waals
 vdwtype                  = cutoff
-vdw-modifier             = potential-switch
-rvdw-switch              = 1.0
+vdw-modifier             = potential-shift
 rvdw                     = 1.2
 DispCorr                 = EnerPres
 ; Temperature -- handled by the sd integrator
