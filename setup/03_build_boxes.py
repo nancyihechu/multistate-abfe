@@ -118,7 +118,7 @@ def count_from_prmtop(prmtop: Path) -> dict:
 
 def box_from_inpcrd(inpcrd: Path) -> list[float]:
     """Last line of an inpcrd with a box is 3 lengths + 3 angles (Angstrom, degrees)."""
-    lines = [l for l in inpcrd.read_text().splitlines() if l.strip()]
+    lines = [line for line in inpcrd.read_text().splitlines() if line.strip()]
     vals = lines[-1].split()
     if len(vals) != 6:
         return []
@@ -137,12 +137,15 @@ def build(
     cl: int,
     logs: Path,
     waters: Path | None = None,
+    disulfide_pairs: list[tuple[int, int]] | None = None,
 ) -> tuple[Path, Path, str]:
     """One tleap build. ``na``/``cl`` are explicit counts; 0 means 'just neutralise'."""
     script = outdir / f"leap_{name}.in"
     body = leap_header(resname, mol2, frcmod)
     if protein is not None:
         body += f"prot = loadpdb {protein.resolve()}\n"
+        for r1, r2 in (disulfide_pairs or []):
+            body += f"bond prot.{r1}.SG prot.{r2}.SG\n"
         if waters is not None:
             body += f"xwat = loadpdb {waters.resolve()}\n"
             body += f"sys = combine {{ prot {resname} xwat }}\n"
@@ -346,6 +349,68 @@ def check_kept_water(pdb: Path, prmtop: Path) -> dict:
     }
 
 
+def verify_disulfide_in_top(top: Path, pairs: list[tuple[int, int]]) -> dict:
+    """Verify in the converted GROMACS topology that each named CYX pair has an
+    SG-SG bond (by residue number, atom name) and that no other CYS became CYX."""
+    text = top.read_text()
+    blocks = re.split(r"^\[\s*moleculetype\s*\]\s*$", text, flags=re.M)
+    # Identify the protein by its CYX sulfurs, independent of molecule size.
+    chosen = None
+    for blk in blocks[1:]:
+        m = re.search(r"^\[\s*atoms\s*\]\s*$", blk, flags=re.M)
+        if not m:
+            continue
+        seg = blk[m.end():]
+        nxt = re.search(r"^\[\s*\w+\s*\]\s*$", seg, flags=re.M)
+        if nxt:
+            seg = seg[:nxt.start()]
+        rows = [line.split() for line in seg.splitlines()
+                if line.strip() and line.split()[0].isdigit()]
+        if any(row[3:5] == ["CYX", "SG"] for row in rows):
+            chosen = (blk, rows)
+            break
+    if chosen is None:
+        sys.exit(f"ERROR: could not find protein moleculetype in {top}")
+    blk, rows = chosen
+    idx_info = {}
+    for r in rows:
+        # nr type resnr residue atom ...
+        idx_info[int(r[0])] = (int(r[2]), r[3], r[4])
+    all_cyx = sorted({resnr for resnr, rn, _ in idx_info.values() if rn == "CYX"})
+    sg_indices = {}
+    for i, (resnr, rn, atom) in idx_info.items():
+        if atom == "SG" and rn in ("CYS", "CYX"):
+            sg_indices[resnr] = i
+    # bond list
+    m = re.search(r"^\[\s*bonds\s*\]\s*$", blk, flags=re.M)
+    if not m:
+        sys.exit(f"ERROR: no [ bonds ] in protein moleculetype of {top}")
+    seg = blk[m.end():]
+    nxt = re.search(r"^\[\s*\w+\s*\]\s*$", seg, flags=re.M)
+    if nxt:
+        seg = seg[:nxt.start()]
+    bonds = set()
+    for line in seg.splitlines():
+        f = line.split()
+        if len(f) >= 2 and f[0].isdigit() and f[1].isdigit():
+            a, b = int(f[0]), int(f[1])
+            bonds.add(frozenset((a, b)))
+    result = {"cyx_residues": all_cyx, "pairs": []}
+    for r1, r2 in pairs:
+        i1, i2 = sg_indices.get(r1), sg_indices.get(r2)
+        bonded = i1 is not None and i2 is not None and frozenset((i1, i2)) in bonds
+        result["pairs"].append({"residues": [r1, r2], "sg_indices": [i1, i2], "bonded": bool(bonded)})
+        if not bonded:
+            sys.exit(f"ERROR: no SG-SG bond between {r1} and {r2} in {top} bonds")
+    expected = sorted({r for p in pairs for r in p})
+    if all_cyx != expected:
+        sys.exit(f"ERROR: CYX residues in {top} are {all_cyx}, expected {expected}")
+    result["other_cys"] = sorted(
+        {resnr for resnr, rn, _ in idx_info.values() if rn == "CYS"}
+    )
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--protein", required=True, type=Path)
@@ -369,7 +434,21 @@ def main(argv: list[str] | None = None) -> int:
         choices=["complex", "ligand"],
         help="which legs to build (default both)",
     )
+    p.add_argument(
+        "--disulfide", action="append", default=[], metavar="R1:R2",
+        help="explicit tleap bond prot.R1.SG prot.R2.SG for CYX residue pairs; repeatable",
+    )
     args = p.parse_args(argv)
+
+    disulfide_pairs: list[tuple[int, int]] = []
+    for item in args.disulfide:
+        try:
+            r1_s, r2_s = item.replace("-", ":").split(":")
+            disulfide_pairs.append((int(r1_s), int(r2_s)))
+        except ValueError:
+            sys.exit(f"ERROR: --disulfide must be R1:R2, got {item!r}")
+    if disulfide_pairs and "complex" not in args.legs:
+        sys.exit("ERROR: --disulfide only applies to the complex leg; add --legs complex.")
 
     if args.waters is not None and "complex" not in args.legs:
         sys.exit("ERROR: --waters only applies to the complex leg; add --legs complex.")
@@ -390,9 +469,10 @@ def main(argv: list[str] | None = None) -> int:
         # Pass 1: build without salt, to count the waters.
         print("[pass 1] build and count waters")
         leg_waters = args.waters if name == "complex" else None
+        leg_disulfide = disulfide_pairs if name == "complex" else None
         pt, ic, out1 = build(legdir, f"{name}_pass1", args.resname, args.ligand_mol2,
                              args.ligand_frcmod, protein, args.padding, 0, 0, logs,
-                             waters=leg_waters)
+                             waters=leg_waters, disulfide_pairs=leg_disulfide)
         c1 = count_from_prmtop(pt)
         n_water = c1["residue_counts"].get("WAT", 0)
         n_pairs = round(args.salt_molar * n_water / WATER_MOLARITY)
@@ -404,12 +484,13 @@ def main(argv: list[str] | None = None) -> int:
         print("[pass 2] rebuild with neutralising ions + salt")
         pt, ic, out2 = build(legdir, name, args.resname, args.ligand_mol2,
                              args.ligand_frcmod, protein, args.padding, n_pairs, n_pairs, logs,
-                             waters=leg_waters)
+                             waters=leg_waters, disulfide_pairs=leg_disulfide)
         counts = count_from_prmtop(pt)
         box = box_from_inpcrd(ic)
 
         top, gro = convert_to_gromacs(pt, ic, legdir, name, logs)
         mt = check_ligand_moleculetype(top, args.resname)
+        ds_check = verify_disulfide_in_top(top, disulfide_pairs) if leg_disulfide else None
         water_check = check_kept_water(legdir / f"{name}.pdb", pt) if leg_waters is not None else None
         lig_idx = ligand_indices(gro, args.resname)
 
@@ -420,6 +501,10 @@ def main(argv: list[str] | None = None) -> int:
               f"(no B-state bonded parameters)")
         print(f"         ligand atoms: {lig_idx['n_atoms']} at GROMACS indices "
               f"{lig_idx['first_gromacs_1based']}-{lig_idx['last_gromacs_1based']}")
+        if ds_check is not None:
+            for pr in ds_check["pairs"]:
+                print(f"         disulfide SG-SG: residues {pr['residues']} bonded={pr['bonded']} "
+                      f"(gmx indices {pr['sg_indices']}); CYS without disulfide: {ds_check['other_cys']}")
         if water_check is not None:
             w = water_check
             print(f"         kept water: {w['resname']} {w['resid']} "
@@ -434,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             "salt_pairs_requested": n_pairs,
             "leap": parse_leap_counts(out2, name),
             "moleculetype": mt,
+            "disulfide": ds_check,
             "kept_water": water_check,
             "ligand_atom_indices": lig_idx,
             "top": str(top),

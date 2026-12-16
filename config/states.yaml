@@ -158,6 +158,61 @@ ligands:
           proton_delta: 1
           source: null     # TODO: "experimental, <ref>" or "predicted, <tool> <version>"
 
+  # -------------------------------------------------------------------------
+  # T4L L99A/M102H -- His102 held fixed as HIE (ASSUMPTION, see OPENCODE_M102H_SETUP.md)
+  # HID and HIP are NOT simulated; no apo-protein legs; no protein-side multistate.
+  # Both entries below are status: todo because production has not been run.
+  # -------------------------------------------------------------------------
+  - id: T4L_M102H_PHENOL_HIE
+    status: todo
+    system: T4L_L99A_M102H
+    pH: 5.0                # Merski & Shoichet 2013 ITC buffer pH 5.0, 25 C (298 K)
+    protein_assumption: "His102 fixed as HIE (N-epsilon2-H); HID/HIP not simulated; no apo legs; no protein-side multistate"
+    experiment:
+      dG_kcal: -5.44
+      dG_err_kcal: null
+      source: "Merski & Shoichet, J. Med. Chem. 2013, doi:10.1021/jm301823g; ITC at 298 K, pH 5.0"
+      pdb_id: "4I7L"
+    states:
+      - id: T4L_M102H_PHENOL_HIE_neutral
+        role: reference
+        kind: protonation
+        net_charge: 0
+        smiles: "Oc1ccccc1"
+        simulate: true
+        offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference (single state; phenol neutral at pH 5.0)"}
+    water_leg: "reused from abfe-pilot phenol water leg (LIG parameters unchanged; deltaG_water -4.30 kcal/mol at 298 K)"
+
+  - id: T4L_M102H_4BRIM
+    status: todo
+    system: T4L_L99A_M102H
+    pH: 5.0                # Merski & Shoichet 2013 ITC buffer pH 5.0, 25 C (298 K)
+    protein_assumption: "His102 fixed as HIE (N-epsilon2-H); HID/HIP not simulated; no apo legs; no protein-side multistate"
+    experiment:
+      dG_kcal: -4.78       # ITC; Kd 317 uM
+      dG_err_kcal: null
+      source: "Merski & Shoichet, J. Med. Chem. 2013, doi:10.1021/jm301823g; ITC at 298 K, pH 5.0, Kd 317 uM"
+      pdb_id: "4I7P"
+    states:
+      - id: T4L_M102H_4BRIM_T4
+        role: reference
+        kind: tautomer
+        net_charge: 0
+        smiles: "Brc1c[nH]cn1"   # 4-bromo-1H-imidazole; H on N04 (towards His102 in 4I7P crystal pose)
+        simulate: true
+        offset: {value_kcal: 0.0, err_kcal: 0.0, source: "reference tautomer"}
+      - id: T4L_M102H_4BRIM_T5
+        role: derived
+        kind: tautomer
+        net_charge: 0
+        smiles: "Brc1cnc[nH]1"   # 5-bromo-1H-imidazole; H on N06 (next to C-Br)
+        simulate: true
+        # C7 computed both estimates in water; choice/error bar left pending for Nancy.
+        offset:
+          value_kcal: null
+          err_kcal: null
+          source: "C7 (pending): G(T5)-G(T4) in water; GFN2-xTB/ALPB(water) +1.98 kcal/mol; omegaB97X-D/def2-TZVP/IEFPCM single points on xTB geometries plus xTB thermal corrections +3.01 kcal/mol; low reliability, do not combine yet"
+
 # ---------------------------------------------------------------------------
 # Protein side-chain states (THEORY.md 7). Weights come from the APO protein.
 # Done for exactly ONE ligand, because it multiplies the complex-leg cost by

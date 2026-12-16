@@ -43,8 +43,10 @@ Usage
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +58,7 @@ sys.path.insert(0, str(REPO))
 from analysis.restraints import (  # noqa: E402
     DEFAULT_K_ANGLE_KJ_RAD2,
     DEFAULT_K_R_KJ_NM2,
+    AnchorGeometryWarning,
     boresch_correction,
     check_anchor_geometry,
     write_restraints_json,
@@ -161,7 +164,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--state-id", required=True, help="e.g. T4L_LIG1_neutral, for restraints.json")
     p.add_argument("--states", type=Path, default=REPO / "config" / "states.yaml")
     p.add_argument("--host-selection", default="protein and name CA")
+    p.add_argument("--ligand-selection", default=None,
+                   help="override ligand atom selection for MDRG RMSF search "
+                        "(default: resname <resname> and not name H*)")
+    triples = p.add_mutually_exclusive_group()
+    triples.add_argument("--ligand-triples-json", type=Path, default=None,
+                   help="JSON file with a list of fixed ligand triples [L1,L2,L3] "
+                        "given as ligand atom names (or {'triples': [...], 'rule': ...})")
+    triples.add_argument("--phenol-axis-rule", action="store_true",
+                   help="use the phenol symmetry-axis ligand rule: L1 and L2 distinct "
+                        "atoms from O1/C1/C4, L3 from off-axis ring carbons C2/C3/C5/C6")
+    triples.add_argument("--all-heavy-angles", action="store_true",
+                         help="compare both directions of every bonded heavy-atom ligand angle")
+    p.add_argument("--top-n", type=int, default=3,
+                   help="number of runner-up anchor alternatives to report (default 3)")
+    p.add_argument("--min-angle", type=float, default=30.0,
+                   help="minimum allowed mean Boresch angle (deg, default 30)")
+    p.add_argument("--max-angle", type=float, default=150.0,
+                   help="maximum allowed mean Boresch angle (deg, default 150)")
     args = p.parse_args(argv)
+    if not 0 < args.min_angle <= args.max_angle < 180:
+        p.error("angle limits must satisfy 0 < min <= max < 180")
 
     assert_force_constants_match()
 
@@ -186,20 +209,95 @@ def main(argv: list[str] | None = None) -> int:
     if len(lig) == 0:
         sys.exit(f"ERROR: no atoms with resname {args.resname} in {args.tpr}")
 
-    print("\n[1/5] searching ligand anchor atoms (RMSF-ranked)")
-    ligand_atoms = search.find_ligand_atoms(
-        u,
-        l_selection=f"resname {args.resname} and not name H*",
-        p_align=args.host_selection,
-    )
-    print(f"      {len(ligand_atoms)} candidate ligand triples")
+    # Resolve ligand atom names once, for the fixed-triple modes.
+    lig_name_indices = {}
+    for a in lig:
+        lig_name_indices.setdefault(str(a.name), []).append(int(a.index))
+
+    def name_to_index(name: str) -> int:
+        idxs = lig_name_indices.get(str(name))
+        if not idxs or len(idxs) != 1:
+            sys.exit(f"ERROR: ligand atom name {name!r} matched {0 if not idxs else len(idxs)} atoms "
+                     f"in resname {args.resname}")
+        return int(idxs[0])
+
+    selection_rule = "MDRG find_ligand_atoms (RMSF), ligand heavy atoms"
+    if args.phenol_axis_rule:
+        for name in ("O1", "C1", "C4", "C2", "C3", "C5", "C6"):
+            if name not in lig_name_indices:
+                sys.exit(f"ERROR: --phenol-axis-rule requires ligand atom {name}")
+        axis_names = ["O1", "C1", "C4"]
+        off_axis_names = ["C2", "C3", "C5", "C6"]
+        # Verify the three axis atoms are geometrically collinear in the input structure.
+        axis_pos = np.array([u.select_atoms(f"resname {args.resname} and name {n}")[0].position
+                             for n in axis_names], dtype=float)
+        v1 = axis_pos[0] - axis_pos[1]
+        v2 = axis_pos[2] - axis_pos[1]
+        angle = float(np.degrees(np.arccos(np.clip(
+            np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2)), -1.0, 1.0))))
+        if not np.isfinite(angle) or abs(angle - 180.0) > 15.0:
+            sys.exit(f"ERROR: phenol axis atoms O1-C1-C4 are not collinear (angle {angle:.1f} deg)")
+        ligand_atoms = []
+        for l1, l2 in itertools.permutations(axis_names, 2):
+            for l3 in off_axis_names:
+                ligand_atoms.append([name_to_index(l1), name_to_index(l2), name_to_index(l3)])
+        selection_rule = (
+            "phenol symmetry-axis rule: L1,L2 are distinct atoms from "
+            f"{axis_names}; L3 is one off-axis ring carbon from {off_axis_names}; "
+            f"O1-C1-C4 angle = {angle:.1f} deg; {len(ligand_atoms)} ordered triples"
+        )
+        if len(ligand_atoms) != 24:
+            sys.exit(f"ERROR: expected 24 phenol-axis triples, got {len(ligand_atoms)}")
+    elif args.all_heavy_angles:
+        heavy = lig[lig.masses > 1.5]
+        angles = heavy.angles.atomgroup_intersection(heavy, strict=True).indices.tolist()
+        ligand_atoms = sorted(angles + [x[::-1] for x in angles])
+        selection_rule = "all bonded heavy-atom angles, both directions"
+    elif args.ligand_triples_json:
+        raw = json.loads(args.ligand_triples_json.read_text())
+        if isinstance(raw, dict):
+            triples_in = raw.get("triples")
+            rule_desc = raw.get("rule") or str(args.ligand_triples_json)
+        else:
+            triples_in = raw
+            rule_desc = str(args.ligand_triples_json)
+        if not isinstance(triples_in, list) or not triples_in:
+            sys.exit("ERROR: --ligand-triples-json must contain a non-empty list of triples")
+        ligand_atoms = []
+        for t in triples_in:
+            if not isinstance(t, list) or len(t) != 3 or len(set(t)) != 3:
+                sys.exit(f"ERROR: ligand triple {t!r} does not have three entries")
+            if all(isinstance(x, int) for x in t):
+                # explicit zero-based indices; validate they are ligand atoms
+                ligset = set(lig.indices)
+                idxs = [int(x) for x in t]
+                if any(x not in ligset for x in idxs):
+                    sys.exit(f"ERROR: ligand triple indices {t!r} not all ligand atoms")
+            else:
+                idxs = [name_to_index(str(x)) for x in t]
+            ligand_atoms.append(idxs)
+        selection_rule = f"fixed ligand triples from {rule_desc}; {len(ligand_atoms)} triples"
+    else:
+        print("\n[1/5] searching ligand anchor atoms (RMSF-ranked)")
+        lsel = args.ligand_selection or f"resname {args.resname} and not name H*"
+        ligand_atoms = search.find_ligand_atoms(
+            u,
+            l_selection=lsel,
+            p_align=args.host_selection,
+        )
+        selection_rule = f"MDRG find_ligand_atoms (RMSF), selection={lsel}; {len(ligand_atoms)} triples"
+    print(f"      {len(ligand_atoms)} candidate ligand triples ({selection_rule})")
 
     print("[2/5] searching protein anchor atoms for each ligand triple")
     atom_set = []
+    hosts = {}
     for l_atoms in ligand_atoms:
-        psearch = search.FindHostAtoms(u, l_atoms[0], p_selection=args.host_selection)
-        psearch.run(verbose=False)
-        for p_atoms in psearch.host_atoms:
+        # FindHostAtoms only depends on L1. Reuse its full trajectory search.
+        if l_atoms[0] not in hosts:
+            psearch = search.FindHostAtoms(u, l_atoms[0], p_selection=args.host_selection)
+            psearch.run(verbose=False)
+            hosts[l_atoms[0]] = psearch.host_atoms
+        for p_atoms in hosts[l_atoms[0]]:
             atom_set.append((l_atoms, p_atoms))
     print(f"      {len(atom_set)} candidate (ligand, protein) anchor sets")
     if not atom_set:
@@ -208,7 +306,84 @@ def main(argv: list[str] | None = None) -> int:
     print("[3/5] scoring every candidate over the trajectory (this is the slow part)")
     finder = FindBoreschRestraint(u, atom_set, force_constant=MDRG_FORCE_CONSTANT_KCAL)
     finder.run(verbose=False)
-    best = finder.restraint
+
+    def restraint_atom_indices(r):
+        l1, p1 = (int(a.index) for a in r.bond.atomgroup)
+        l2 = int(r.angles[0].atomgroup[0].index)
+        p2 = int(r.angles[1].atomgroup[2].index)
+        l3 = int(r.dihedrals[0].atomgroup[0].index)
+        p3 = int(r.dihedrals[2].atomgroup[3].index)
+        return [l1, l2, l3], [p1, p2, p3]
+
+    def summarize_candidate(r):
+        l_at, p_at = restraint_atom_indices(r)
+        thB_c = float(r.angles[0].mean)
+        thA_c = float(r.angles[1].mean)
+        r0_A_c = float(r.bond.mean)
+        dih_c = [float(d.mean) for d in r.dihedrals]
+        sd_r = float(r.bond.stdev)
+        sd_ang = [float(a.stdev) for a in r.angles]
+        sd_dih = [float(d.stdev) for d in r.dihedrals]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", AnchorGeometryWarning)
+            try:
+                corr_c = boresch_correction(r0=r0_A_c / 10.0, thA=thA_c, thB=thB_c, T=T)
+                dgc = float(corr_c.dG_confine_kcal)
+            except ValueError:
+                dgc = float("nan")
+        valid_angles = (np.isfinite(dgc) and
+                        args.min_angle - 1e-9 <= thA_c <= args.max_angle + 1e-9 and
+                        args.min_angle - 1e-9 <= thB_c <= args.max_angle + 1e-9)
+        mdrg_penalty = 9000.0 * sum(not 25 <= angle <= 155 for angle in (thA_c, thB_c))
+        return {
+            "l_atoms_zero_based": l_at,
+            "p_atoms_zero_based": p_at,
+            "ligand": [atom_label(u, i) for i in l_at],
+            "protein": [atom_label(u, i) for i in p_at],
+            "r0_A": r0_A_c,
+            "theta_A_deg": thA_c,
+            "theta_B_deg": thB_c,
+            "dihedrals_deg_circular_means": dih_c,
+            "stdevs": {"bond_A": sd_r, "angles_deg": sd_ang, "dihedrals_deg": sd_dih},
+            "varsum_mdrg": float(r.varsum),
+            "mdrg_selection_score": float(r.varsum + mdrg_penalty),
+            "angles_in_allowed_range": bool(valid_angles),
+            "dG_confine_kcal": float(dgc),
+        }
+
+    summaries = [summarize_candidate(r) for r in finder._restraints]
+    allowed = [(s, r) for s, r in zip(summaries, finder._restraints, strict=True)
+               if s["angles_in_allowed_range"]]
+    if not allowed:
+        sys.exit(f"ERROR: no candidate anchor set has both angles in "
+                 f"[{args.min_angle:g}, {args.max_angle:g}] deg "
+                 f"({len(summaries)} candidates scored)")
+    # Rank allowed candidates by MDRG's fluctuation score (varsum, with its angle penalty).
+    allowed_sorted = sorted(allowed, key=lambda sr: sr[0]["mdrg_selection_score"])
+    chosen_summary, best = allowed_sorted[0]
+    if best is not finder.restraint:
+        best.rmsd()
+    mdrg_own_l, mdrg_own_p = restraint_atom_indices(finder.restraint)
+    mdrg_own_summary = summarize_candidate(finder.restraint)
+    print(f"      {len(summaries)} candidates scored; {len(allowed)} pass both angles "
+          f"in [{args.min_angle:g}, {args.max_angle:g}] deg; chosen is rank 1 of allowed")
+    if (mdrg_own_l, mdrg_own_p) != (chosen_summary["l_atoms_zero_based"],
+                                     chosen_summary["p_atoms_zero_based"]):
+        print("      MDRG's unfiltered choice differed; using the best allowed candidate")
+
+    # Runner-up alternatives (excluding the chosen set) for the report.
+    best_by_triple = {}
+    for rank, (s, _) in enumerate(allowed_sorted, 1):
+        triple = "/".join(a["name"] for a in s["ligand"])
+        best_by_triple.setdefault(triple, {"rank": rank, "score": s["mdrg_selection_score"]})
+    alternatives = []
+    for s, _ in allowed_sorted[1:1 + max(0, args.top_n)]:
+        alt = dict(s)
+        # make top alternatives easy to read without serialising duplicate full atom_label dicts
+        alt["ligand_atoms"] = [f"{a['name']}" for a in s["ligand"]]
+        alt["protein_atoms"] = [f"{a['resname']}{a['resid']}:{a['name']}" for a in s["protein"]]
+        alt["gromacs_indices_1based"] = [a["index_gromacs_1based"] for a in s["ligand"] + s["protein"]]
+        alternatives.append(alt)
 
     # MDRG's own outputs: distribution plots + its BoreschRestraint.top
     print("[4/5] writing MDRestraintsGenerator plots and its own topology block")
@@ -305,8 +480,25 @@ def main(argv: list[str] | None = None) -> int:
             "cross_check_mdrg_standard_state_kcal": mdrg_ss,
             "cross_check_frame_0based": frame,
             "cross_check_project_release_kcal": frame_release,
-            "selection": {"ligand_resname": args.resname, "host": args.host_selection},
-            "n_candidate_sets_scored": len(atom_set),
+            "selection": {
+                "ligand_resname": args.resname,
+                "host": args.host_selection,
+                "ligand_triple_rule": selection_rule,
+                "angle_filter_deg": [args.min_angle, args.max_angle],
+                "n_candidate_sets_scored": len(atom_set),
+                "n_candidates_allowed": len(allowed),
+                "chosen_rank_among_allowed": 1,
+                "chosen_candidate": chosen_summary,
+                "best_by_ligand_triple": best_by_triple,
+                "top_alternatives": alternatives,
+                "mdrg_unfiltered_choice": {
+                    "l_atoms_zero_based": mdrg_own_l,
+                    "p_atoms_zero_based": mdrg_own_p,
+                    "theta_A_deg": mdrg_own_summary["theta_A_deg"],
+                    "theta_B_deg": mdrg_own_summary["theta_B_deg"],
+                    "mdrg_selection_score": mdrg_own_summary["mdrg_selection_score"],
+                },
+            },
         },
     )
     print(f"      audit trail: {json_path}")
@@ -314,7 +506,9 @@ def main(argv: list[str] | None = None) -> int:
     (args.outdir / "anchor_summary.json").write_text(
         json.dumps({"anchors": anchors, "r0_nm": r0_nm, "theta_A_deg": thA,
                     "theta_B_deg": thB, "dihedrals_deg": dihedrals_deg,
-                    "dG_confine_kcal": correction.dG_confine_kcal}, indent=2) + "\n"
+                    "dG_confine_kcal": correction.dG_confine_kcal,
+                    "ligand_triple_rule": selection_rule,
+                    "top_alternatives": alternatives}, indent=2) + "\n"
     )
     return 0
 

@@ -24,7 +24,7 @@ Steps
 -----
 1. RDKit: template-match SMILES onto the heavy atoms, add H with coordinates.
 2. ``antechamber -c bcc -at gaff2 -nc <charge>`` -- AM1-BCC charges, GAFF2 types.
-3. ``parmchk2 -s gaff2`` -- fill in any missing GAFF2 parameters.
+3. ``parmchk2 -s 2`` -- fill in any missing GAFF2 parameters.
 4. Check the charges sum to the formal charge.
 
 Usage
@@ -211,16 +211,20 @@ def check_atom_types(mol2: Path, smiles: str) -> list[tuple[str, str]]:
     ref = Chem.MolFromSmiles(smiles)
     n_arom_c = sum(1 for a in ref.GetAtoms() if a.GetIsAromatic() and a.GetSymbol() == "C")
 
-    gaff_arom_c = sum(1 for _, t in types if t == "ca")
+    # GAFF2 uses cc/cd for the imidazole ring, ca for phenol.
+    AROMATIC_C_TYPES = {"ca", "cc", "cd", "cp", "cq"}
+    gaff_arom_c = sum(1 for _, t in types if t in AROMATIC_C_TYPES)
     sp3_c = sum(1 for _, t in types if t == "c3")
+    n_tot_c = sum(1 for a in ref.GetAtoms() if a.GetSymbol() == "C")
 
     if n_arom_c and gaff_arom_c < n_arom_c:
         sys.exit(
             f"ERROR: the config SMILES {smiles!r} has {n_arom_c} aromatic carbons, "
-            f"but antechamber assigned only {gaff_arom_c} 'ca' types "
-            f"({sp3_c} atoms got sp3 'c3'). The ring was mis-perceived; the "
-            f"topology would be chemically wrong but would still run. Check the "
-            f"bond orders in the antechamber input."
+            f"but antechamber assigned only {gaff_arom_c} aromatic carbon types "
+            f"(ca/cc/cd/cp/cq); {sp3_c} of {n_tot_c} carbons got sp3 "
+            f"c3. The ring was mis-perceived; the topology would be "
+            f"chemically wrong but would still run. Check the bond orders in the "
+            f"antechamber input."
         )
     return types
 
@@ -278,7 +282,7 @@ def normalize_charges(mol2: Path, expected: int) -> tuple[float, float]:
         )
 
     shift = before / len(charges)
-    for i, q in zip(idx, charges):
+    for i, q in zip(idx, charges, strict=True):
         f = lines[i].split()
         f[-1] = f"{q - shift:.8f}"
         # Rebuild with the original column layout antechamber uses.
@@ -313,6 +317,85 @@ def check_charges(mol2: Path, expected: int) -> float:
     return total
 
 
+def atom_rows(lines):
+    """Line numbers of the atoms, allowing blank lines in mol2 blocks."""
+    start = lines.index("@<TRIPOS>ATOM") + 1
+    end = lines.index("@<TRIPOS>BOND", start)
+    return [i for i in range(start, end) if lines[i].strip()]
+
+
+def replace_positions(lines, rows, positions, output):
+    for i, xyz in zip(rows, positions, strict=True):
+        fields = lines[i].split()
+        lines[i] = (
+            f"{int(fields[0]):7d} {fields[1]:<8s} "
+            + " ".join(f"{v:9.4f}" for v in xyz)
+            + f" {fields[5]:<6s} {int(fields[6]):>4d} {fields[7]:<8s} {fields[8]:>12s}"
+        )
+    output.write_text("\n".join(lines) + "\n")
+
+
+def reuse_coordinates(source, sdf, crystal_names, output):
+    """Map heavy atoms by name and H by parent. Reject a different connectivity."""
+    from rdkit import Chem
+
+    mol = Chem.MolFromMolFile(str(sdf), removeHs=False)
+    lines = source.read_text().splitlines()
+    rows = atom_rows(lines)
+    if len(rows) != mol.GetNumAtoms() or len(set(crystal_names)) != len(crystal_names):
+        sys.exit("ERROR: reused atom count mismatch or ambiguous crystal names")
+    bonds = set()
+    for line in lines[lines.index("@<TRIPOS>BOND") + 1:]:
+        if line.startswith("@<TRIPOS>"):
+            break
+        if line.strip():
+            bonds.add(frozenset(map(int, line.split()[1:3])))
+    mapping = {}
+    for i in rows:
+        nr, name, _, _, _, typ, *_ = lines[i].split()
+        if typ.startswith("h"):
+            continue
+        if name not in crystal_names:
+            sys.exit(f"ERROR: reused heavy atom {name} absent from crystal")
+        idx = crystal_names.index(name)
+        if not typ.startswith(mol.GetAtomWithIdx(idx).GetSymbol().lower()):
+            sys.exit(f"ERROR: element mismatch at {name}")
+        mapping[int(nr)] = idx
+    if sorted(mapping.values()) != list(range(len(crystal_names))):
+        sys.exit("ERROR: heavy atom names in reused mol2 do not match the crystal")
+    for nr, idx in list(mapping.items()):
+        old_h = sorted(i for pair in bonds if nr in pair for i in pair if i not in mapping)
+        new_h = sorted(a.GetIdx() for a in mol.GetAtomWithIdx(idx).GetNeighbors()
+                       if a.GetAtomicNum() == 1)
+        if len(old_h) != len(new_h):
+            sys.exit(f"ERROR: attached hydrogen count changed for {crystal_names[idx]}")
+        mapping.update(zip(old_h, new_h, strict=True))
+    if {frozenset(mapping[i] for i in pair) for pair in bonds} != {
+        frozenset((b.GetBeginAtomIdx(), b.GetEndAtomIdx())) for b in mol.GetBonds()
+    }:
+        sys.exit("ERROR: reused ligand connectivity differs from crystal/template")
+    xyz = mol.GetConformer().GetPositions()
+    replace_positions(lines, rows, [xyz[mapping[int(lines[i].split()[0])]] for i in rows], output)
+
+
+def flipped_pose(mol2, frcmod, directory):
+    """T5 pose ii: half-turn around C05 and the midpoint of C02/C03."""
+    import numpy as np
+
+    lines = mol2.read_text().splitlines()
+    rows = atom_rows(lines)
+    fields = [lines[i].split() for i in rows]
+    xyz = np.array([row[2:5] for row in fields], dtype=float)
+    by_name = {row[1]: pos for row, pos in zip(fields, xyz, strict=True)}
+    origin = by_name["C05"]
+    axis = (by_name["C02"] + by_name["C03"]) / 2 - origin
+    axis /= np.linalg.norm(axis)
+    rotated = (xyz - origin) @ (2 * np.outer(axis, axis) - np.eye(3)) + origin
+    directory.mkdir(parents=True, exist_ok=True)
+    replace_positions(lines, rows, rotated, directory / mol2.name)
+    shutil.copyfile(frcmod, directory / frcmod.name)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--ligand-pdb", required=True, type=Path, help="heavy-atom ligand from step 01")
@@ -322,14 +405,35 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outdir", required=True, type=Path)
     p.add_argument("--charge-method", default="bcc", choices=["bcc"],
                    help="AM1-BCC only: open-source, and the project rule is one method for every state")
+    p.add_argument("--acpype-check", action="store_true",
+                   help="also run ACPYPE with the fitted charges and require matching GAFF2 frcmod")
+    p.add_argument("--t5-flipped-outdir", type=Path,
+                   help="also write a second T5 pose by rotation around the C05–mid(C02,C03) axis")
+    p.add_argument("--preserve-heavy-names", action="store_true",
+                   help="rename the heavy atoms in the mol2 to the atom names, in file "
+                        "order, of --ligand-pdb (crystal names). Hydrogens are named H1..Hn")
+    p.add_argument("--reuse-from", type=Path, default=None,
+                   help="directory holding an existing RESNAME.mol2 and RESNAME.frcmod to "
+                        "reuse UNCHANGED (charges, types, parameters); only coordinates are "
+                        "replaced from the new ligand PDB. Skips antechamber/parmchk2.")
     args = p.parse_args(argv)
+    if args.reuse_from and args.acpype_check:
+        p.error("--reuse-from skips parameter generation, including --acpype-check")
+    if args.reuse_from and args.outdir.resolve() == args.reuse_from.resolve():
+        p.error("reused parameters must be in a separate directory")
+    if args.t5_flipped_outdir and (
+        not args.preserve_heavy_names or args.reuse_from
+        or args.t5_flipped_outdir.resolve() == args.outdir.resolve()
+    ):
+        p.error("use --t5-flipped-outdir with a new parameter fit, separate output and --preserve-heavy-names")
 
     args.outdir.mkdir(parents=True, exist_ok=True)
     logs = args.outdir / "logs"
     logs.mkdir(exist_ok=True)
 
-    need("antechamber")
-    need("parmchk2")
+    if args.reuse_from is None:
+        need("antechamber")
+        need("parmchk2")
 
     print("[1/3] adding hydrogens from the config SMILES")
     withh = args.outdir / "ligand_h.pdb"
@@ -338,8 +442,69 @@ def main(argv: list[str] | None = None) -> int:
     print(f"      {info['formula']}: {info['heavy_atoms']} heavy + {info['hydrogens_added']} H "
           f"= {info['total_atoms']} atoms, formal charge {info['formal_charge']:+d}")
 
-    print(f"[2/3] antechamber: AM1-BCC charges, GAFF2 atom types, -nc {args.net_charge}")
     mol2 = args.outdir / f"{args.resname}.mol2"
+    frcmod = args.outdir / f"{args.resname}.frcmod"
+
+    # Crystal heavy-atom names in file order (atom name column of ligand PDB)
+    crystal_names = []
+    for line in args.ligand_pdb.read_text().splitlines():
+        if line.startswith(("ATOM", "HETATM")):
+            crystal_names.append(line[12:16].strip())
+    if len(crystal_names) != info["heavy_atoms"]:
+        sys.exit(
+            f"ERROR: --ligand-pdb has {len(crystal_names)} atoms but RDKit reports "
+            f"{info['heavy_atoms']} heavy atoms"
+        )
+
+    def rename_mol2_atoms(path: Path, heavy_names: list[str]) -> None:
+        """Rename atoms in the @<TRIPOS>ATOM block in order: heavy -> crystal
+        names, hydrogens -> H1..Hn. Bond/angle/dihedral blocks are index-based,
+        so only the name column changes."""
+        lines = path.read_text().splitlines()
+        idx = atom_rows(lines)
+        if len(idx) != info["total_atoms"]:
+            sys.exit(f"ERROR: {path} has {len(idx)} atoms, expected {info['total_atoms']}")
+        h_i = 0
+        for k, i in enumerate(idx):
+            f = lines[i].split()
+            if k < len(heavy_names):
+                name = heavy_names[k]
+            else:
+                h_i += 1
+                name = f"H{h_i}"
+            f[1] = name
+            # Preserve a mol2-compatible fixed-width formatting.
+            lines[i] = (
+                f"{int(f[0]):7d} {name:<8s} {float(f[2]):9.4f} {float(f[3]):9.4f} "
+                f"{float(f[4]):9.4f} {f[5]:<6s} {int(f[6]):>4d} {f[7]:<8s} {float(f[8]):>12.8f}"
+            )
+        path.write_text("\n".join(lines) + "\n")
+
+    if args.reuse_from:
+        print(f"[2/3] reusing parameters unchanged from {args.reuse_from} (no antechamber)")
+        src_mol2 = args.reuse_from / f"{args.resname}.mol2"
+        src_frcmod = args.reuse_from / f"{args.resname}.frcmod"
+        if not src_mol2.exists() or not src_frcmod.exists():
+            sys.exit(f"ERROR: {src_mol2} or {src_frcmod} missing")
+        reuse_coordinates(src_mol2, sdf, crystal_names, mol2)
+        shutil.copyfile(src_frcmod, frcmod)
+        check_bond_block(mol2)
+        types = check_atom_types(mol2, args.smiles)
+        from collections import Counter as _C
+        print(f"      GAFF2 atom types (reused): {dict(_C(t for _, t in types))}")
+        total = check_charges(mol2, args.net_charge)
+        print(f"      charges sum to {total:+.8f} (expected {args.net_charge:+d})  OK")
+        attn = [line for line in frcmod.read_text().splitlines() if "ATTN" in line]
+        if attn:
+            print(f"      NOTE: reused frcmod has {len(attn)} ATTN line(s):")
+            for line in attn[:10]:
+                print(f"        {line}")
+        else:
+            print("      no ATTN lines in reused frcmod")
+        print(f"\nwrote {mol2}\n      {frcmod}\n      {sdf}\n      {withh}")
+        return 0
+
+    print(f"[2/3] antechamber: AM1-BCC charges, GAFF2 atom types, -nc {args.net_charge}")
     run(
         [
             "antechamber",
@@ -371,25 +536,39 @@ def main(argv: list[str] | None = None) -> int:
     total = check_charges(mol2, args.net_charge)
     print(f"      charges now sum to {total:+.8f} (expected {args.net_charge:+d})  OK")
 
+    if args.preserve_heavy_names:
+        rename_mol2_atoms(mol2, crystal_names)
+        print(f"      heavy-atom names set to crystal names: {crystal_names}")
+
     print("[3/3] parmchk2: missing GAFF2 parameters")
-    frcmod = args.outdir / f"{args.resname}.frcmod"
+    # Use the numeric selector just like ACPYPE. On the cluster the documented
+    # alias '-s gaff2' silently gave GAFF1 impropers for both bromoimidazoles.
     run(
         ["parmchk2", "-i", str(mol2.resolve()), "-f", "mol2",
-         "-o", str(frcmod.resolve()), "-s", "gaff2"],
+         "-o", str(frcmod.resolve()), "-s", "2"],
         cwd=args.outdir,
         log=logs / "parmchk2.log",
     )
+    if args.acpype_check:
+        run([need("acpype"), "-i", mol2.name, "-c", "user", "-a", "gaff2",
+             "-n", str(args.net_charge), "-b", args.resname, "-o", "gmx"],
+            cwd=args.outdir, log=logs / "acpype.log")
+        ac = args.outdir / f"{args.resname}.acpype" / f"{args.resname}_AC.frcmod"
+        if ac.read_bytes() != frcmod.read_bytes():
+            sys.exit(f"ERROR: ACPYPE parameters in {ac} differ from {frcmod}")
 
     # Any ATTN lines in the frcmod mean parmchk2 guessed a parameter by analogy.
-    attn = [l for l in frcmod.read_text().splitlines() if "ATTN" in l]
+    attn = [line for line in frcmod.read_text().splitlines() if "ATTN" in line]
     if attn:
         print(f"      NOTE: parmchk2 flagged {len(attn)} parameter(s) as guessed by analogy:")
         for line in attn[:10]:
             print(f"        {line}")
         print("      These are not errors, but they belong in the run report.")
     else:
-        print("      no ATTN lines: every parameter came from GAFF2 directly")
+        print("      no ATTN lines (check frcmod comments for generic terms)")
 
+    if args.t5_flipped_outdir:
+        flipped_pose(mol2, frcmod, args.t5_flipped_outdir)
     print(f"\nwrote {mol2}\n      {frcmod}\n      {sdf}\n      {withh}")
     return 0
 

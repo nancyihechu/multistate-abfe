@@ -89,6 +89,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--chain", default="A")
     p.add_argument("--ligand-resname", required=True)
     p.add_argument("--ligand-resid", required=True, type=int)
+    p.add_argument("--resid-range", default=None, metavar="START-END",
+                   help="keep only protein residues in this inclusive sequence range "
+                        "(e.g. 1-164). Dropped residues are listed.")
+    p.add_argument("--disulfide", action="append", default=[], metavar="R1:R2",
+                   help="rename CYS R1 and CYS R2 to CYX and record the pair; "
+                        "the explicit tleap bond is added by setup/03_build_boxes.py "
+                        "--disulfide. Repeatable.")
     p.add_argument("--out-protein", required=True, type=Path)
     p.add_argument("--out-ligand", required=True, type=Path)
     p.add_argument("--out-json", type=Path, default=None, help="machine-readable record of what was removed")
@@ -110,9 +117,32 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--take-highest-occupancy",
         action="store_true",
-        help="if altlocs are present, keep the highest-occupancy one instead of failing",
+        help="if alternate conformations are present (ligand OR protein), keep the "
+             "highest-occupancy one (ties -> alphabetically first, e.g. A) instead "
+             "of failing. The selection is listed per residue in the report.",
     )
     args = p.parse_args(argv)
+
+    resid_range: tuple[int, int] | None = None
+    if args.resid_range:
+        try:
+            lo_s, hi_s = args.resid_range.split("-")
+            resid_range = (int(lo_s), int(hi_s))
+        except ValueError:
+            print(f"ERROR: --resid-range must be START-END, got {args.resid_range!r}", file=sys.stderr)
+            return 2
+        if resid_range[0] > resid_range[1]:
+            print(f"ERROR: --resid-range START > END: {resid_range}", file=sys.stderr)
+            return 2
+
+    disulfide_pairs: list[tuple[int, int]] = []
+    for item in args.disulfide:
+        try:
+            r1_s, r2_s = item.replace("-", ":").split(":")
+            disulfide_pairs.append((int(r1_s), int(r2_s)))
+        except ValueError:
+            print(f"ERROR: --disulfide must be R1:R2, got {item!r}", file=sys.stderr)
+            return 2
 
     keep_waters = set(args.keep_water)
     if keep_waters and args.out_waters is None:
@@ -124,28 +154,30 @@ def main(argv: list[str] | None = None) -> int:
     # --- provenance from the header, so the report does not have to be hand-written
     header = {
         "title": " ".join(
-            l[10:].strip() for l in text if l.startswith("TITLE")
+            line[10:].strip() for line in text if line.startswith("TITLE")
         ).strip(),
         "resolution_A": next(
             (
-                l.split()[-2]
-                for l in text
-                if l.startswith("REMARK   2 RESOLUTION")
-                and "ANGSTROMS" in l
+                line.split()[-2]
+                for line in text
+                if line.startswith("REMARK   2 RESOLUTION")
+                and "ANGSTROMS" in line
             ),
             None,
         ),
-        "mutations": [l[7:].strip() for l in text if l.startswith("SEQADV")],
+        "mutations": [line[7:].strip() for line in text if line.startswith("SEQADV")],
         "missing_residues": [
-            l[15:].strip()
-            for l in text
-            if l.startswith("REMARK 465") and l[13:14].strip().isdigit() is False
-            and len(l) > 20 and l[18:21].strip().isalpha() and l[18:21].strip() not in ("RES",)
+            line[15:].strip()
+            for line in text
+            if line.startswith("REMARK 465") and not line[13:14].strip().isdigit()
+            and len(line) > 20 and line[18:21].strip().isalpha() and line[18:21].strip() != "RES"
         ],
-        "missing_atoms_remark_470": sum(1 for l in text if l.startswith("REMARK 470")),
-        "has_link_or_ssbond": [l[:6].strip() for l in text if l.startswith(("LINK", "SSBOND"))],
+        "missing_atoms_remark_470": sum(1 for line in text if line.startswith("REMARK 470")),
+        "has_link_or_ssbond": [line[:6].strip() for line in text if line.startswith(("LINK", "SSBOND"))],
     }
 
+    kept_protein_raw: list[dict] = []
+    dropped_residues_outside_range: Counter = Counter()
     kept_protein: list[str] = []
     kept_protein_atoms: list[dict] = []
     kept_ligand: list[dict] = []
@@ -165,16 +197,15 @@ def main(argv: list[str] | None = None) -> int:
             if a["chain"] != args.chain:
                 other_chains[a["chain"]] += 1
                 continue
-            kept_protein.append(a["raw"])
-            kept_protein_atoms.append(a)
-            if a["altloc"]:
-                altloc_report.setdefault("protein", Counter())[
-                    (a["resname"], a["resseq"], a["altloc"])
-                ] = a["occ"]
+            if resid_range is not None and not (resid_range[0] <= a["resseq"] <= resid_range[1]):
+                dropped_residues_outside_range[a["resseq"]] += 1
+                continue
+            kept_protein_raw.append(a)
             continue
 
         # HETATM
-        if a["resname"] == args.ligand_resname and a["resseq"] == args.ligand_resid:
+        if a["resname"] == args.ligand_resname and a["resseq"] == args.ligand_resid \
+                and a["chain"] in ("", args.chain):
             kept_ligand.append(a)
         elif a["resname"] in KEEPABLE_WATER_RESNAMES and a["resseq"] in keep_waters \
                 and a["chain"] in ("", args.chain):
@@ -186,6 +217,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             removed_other[(a["resname"], a["resseq"])] += 1
 
+    if not kept_protein_raw:
+        p.error("no protein atoms matched the requested chain and residue range")
     if not kept_ligand:
         print(
             f"ERROR: no HETATM found for ligand {args.ligand_resname} {args.ligand_resid}",
@@ -193,10 +226,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    # --- altloc handling for the ligand
+    # --- altloc handling for the ligand (tie -> alphabetically first)
     lig_altlocs = sorted({a["altloc"] for a in kept_ligand if a["altloc"]})
     if lig_altlocs:
-        best = max(lig_altlocs, key=lambda L: max(a["occ"] for a in kept_ligand if a["altloc"] == L))
+        def _alt_key(L: str) -> tuple[float, str]:
+            return (-max(a["occ"] for a in kept_ligand if a["altloc"] == L), L)
+        best = sorted(lig_altlocs, key=_alt_key)[0]
         msg = (
             f"ligand {args.ligand_resname}{args.ligand_resid} has alternate "
             f"conformations {lig_altlocs}; highest occupancy is '{best}'"
@@ -209,6 +244,77 @@ def main(argv: list[str] | None = None) -> int:
         altloc_report["ligand"] = {"altlocs": lig_altlocs, "kept": best}
     else:
         altloc_report["ligand"] = {"altlocs": [], "kept": None}
+
+    # --- altloc handling for the protein, same explicit rule: highest occupancy,
+    # ties -> alphabetically first (A). Selection is per atom name, listed per residue.
+    prot_alt_groups: dict[tuple[int, str, str], list[dict]] = defaultdict(list)
+    for a in kept_protein_raw:
+        if a["altloc"]:
+            prot_alt_groups[(a["resseq"], a["icode"], a["name"])].append(a)
+    prot_alt_residues: dict[int, dict] = {}
+    if prot_alt_groups:
+        if not args.take_highest_occupancy:
+            resids = sorted({k[0] for k in prot_alt_groups})
+            print(
+                f"ERROR: protein chain {args.chain} has alternate conformations on "
+                f"residues {resids} ({len(prot_alt_groups)} atom names). Re-run with "
+                f"--take-highest-occupancy to select explicitly (highest occupancy, "
+                f"tie -> A).",
+                file=sys.stderr,
+            )
+            return 3
+        chosen_lines: dict[int, str] = {}
+        # choose per (resid, icode, atom name)
+        for _, recs in sorted(prot_alt_groups.items()):
+            by_alt = {r["altloc"]: r for r in recs}
+            chosen = sorted(by_alt, key=lambda L: (-by_alt[L]["occ"], L))[0]
+            rec = by_alt[chosen]
+            resid = rec["resseq"]
+            entry = prot_alt_residues.setdefault(
+                resid, {"resname": rec["resname"], "variants": {}, "chosen": {}})
+            entry["variants"][rec["name"]] = {L: round(r["occ"], 2) for L, r in sorted(by_alt.items())}
+            entry["chosen"][rec["name"]] = chosen
+            # blank the altloc column in the output record
+            chosen_lines[id(rec)] = rec["raw"][:16] + " " + rec["raw"][17:]
+        # Build the kept protein list in the original PDB order, dropping the
+        # non-chosen altloc records. For records in an altloc group, replace raw.
+        drop_ids = {id(r) for recs in prot_alt_groups.values() for r in recs
+                    if id(r) not in chosen_lines}
+        for a in kept_protein_raw:
+            if id(a) in drop_ids:
+                continue
+            raw = chosen_lines.get(id(a), a["raw"])
+            a = dict(a, raw=raw, altloc="")
+            kept_protein.append(raw)
+            kept_protein_atoms.append(a)
+        altloc_report["protein"] = {
+            str(resid): {"resname": v["resname"],
+                         "chosen_altloc": sorted(set(v["chosen"].values())),
+                         "atoms": v["chosen"],
+                         "variants": v["variants"]}
+            for resid, v in sorted(prot_alt_residues.items())
+        }
+    else:
+        for a in kept_protein_raw:
+            kept_protein.append(a["raw"])
+            kept_protein_atoms.append(a)
+        altloc_report["protein"] = {}
+
+    # --- disulfide residue naming: CYS -> CYX for the named pairs
+    if disulfide_pairs:
+        pair_resids = {r for pair in disulfide_pairs for r in pair}
+        if len(pair_resids) != 2 * len(disulfide_pairs):
+            p.error("a residue may belong to only one disulfide pair")
+        sulfurs = {a["resseq"] for a in kept_protein_atoms
+                   if a["resname"] == "CYS" and a["name"] == "SG"}
+        if not pair_resids <= sulfurs:
+            p.error(f"missing CYS SG at residues {sorted(pair_resids - sulfurs)}")
+        for i, atom in enumerate(kept_protein_atoms):
+            if atom["resseq"] in pair_resids:
+                raw = atom["raw"]
+                kept_protein[i] = raw[:17] + "CYX" + raw[20:]
+                kept_protein_atoms[i] = dict(atom, resname="CYX", raw=kept_protein[i])
+        altloc_report["disulfide_cyx"] = sorted(pair_resids)
 
     # --- crystal waters kept on request (pilot: HOH 401) --------------------
     water_report: list[dict] = []
@@ -293,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     # --- report
-    prot_res = sorted({(l[17:20].strip(), int(l[22:26])) for l in kept_protein}, key=lambda t: t[1])
+    prot_res = sorted({(a["resname"], a["resseq"]) for a in kept_protein_atoms}, key=lambda t: t[1])
     record = {
         "input_pdb": str(args.pdb),
         "header": header,
@@ -310,9 +416,13 @@ def main(argv: list[str] | None = None) -> int:
             "solvent_and_cryo": dict(removed_solvent),
             "other_hetatm": {f"{rn}{ri}": n for (rn, ri), n in sorted(removed_other.items())},
             "atoms_in_other_chains": dict(other_chains),
+            "residues_outside_range": {
+                str(r): n for r, n in sorted(dropped_residues_outside_range.items())
+            },
         },
         "altlocs": {k: (v if not isinstance(v, Counter) else {str(kk): vv for kk, vv in v.items()})
                     for k, v in altloc_report.items()},
+        "disulfide_pairs": [list(p) for p in disulfide_pairs],
     }
     if keep_waters:
         record["kept_waters"] = water_report
@@ -336,8 +446,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {n:4d} atoms  {rn}{ri}")
     for ch, n in sorted(other_chains.items()):
         print(f"  {n:4d} atoms  chain {ch} protein")
-    if not removed_solvent and not removed_other and not other_chains:
+    if dropped_residues_outside_range:
+        print(f"  residues outside --resid-range {args.resid_range}: "
+              f"{sorted(dropped_residues_outside_range)} "
+              f"({sum(dropped_residues_outside_range.values())} atoms)")
+    if not removed_solvent and not removed_other and not other_chains and not dropped_residues_outside_range:
         print("  nothing")
+
+    if altloc_report.get("protein"):
+        print("\nPROTEIN ALTLOCS selected (highest occupancy, tie -> A):")
+        for resid, v in altloc_report["protein"].items():
+            chosen = ",".join(v["chosen_altloc"])
+            variants = sorted({
+                "/".join(f"{L}:{occ:.2f}" for L, occ in sorted(d.items()))
+                for d in v["variants"].values()
+            })
+            print(f"  {v['resname']} {resid}: chosen {chosen}  "
+                  f"({len(v['variants'])} atoms; patterns {variants})")
+    if disulfide_pairs:
+        print(f"\nDISULFIDE: renamed CYS {altloc_report.get('disulfide_cyx')} -> CYX "
+              f"for pairs {disulfide_pairs} (explicit tleap bond still required)")
 
     if keep_waters:
         print("\nKEPT crystal water(s), written to "
