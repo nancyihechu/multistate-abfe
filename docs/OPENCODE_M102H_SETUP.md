@@ -55,6 +55,40 @@ A4. Verdict: flip in window 3? Any other window? If no flip, check these cheaply
 
 ---
 
+## ONE CHAIN ONLY (applies to Parts B and C) — read before building anything
+
+Both 4I7L and 4I7P contain **two copies of the protein (chains A and B) in the crystal's asymmetric
+unit**. T4 lysozyme is a monomer: REMARK 350 in both files lists two separate monomeric biological
+units (biomolecule 1 = chain A, biomolecule 2 = chain B). Checked layout:
+
+| entry | chain A | chain B |
+|---|---|---|
+| 4I7L | protein 1412 atoms, IPH 202 (7 atoms, occ 1.00, no altloc), 195 HOH | protein 1421 atoms, IPH 202 (7 atoms, occ 1.00), 158 HOH |
+| 4I7P | protein 1425 atoms, ES3 202 (6 atoms, occ 1.00, no altloc), 150 HOH | protein 1410 atoms, ES3 202 (6 atoms, occ 1.00), 135 HOH |
+
+Rules:
+* Simulate **chain A protein + chain A ligand (residue 202, chain A) only**. Drop ALL of chain B:
+  protein, ligand copy, waters, and every other HETATM. Two proteins or two ligands in one box would
+  make the ABFE meaningless.
+* Both ligand copies have full occupancy and no altlocs (checked). Re-verify both from your downloaded
+  files and report. If chain A's ligand has an altloc or occupancy < 1, STOP and report.
+* Waters: all crystal waters are removed (none within 6 Å of either ligand in chain A, checked). A water
+  is "chain A's" only if its chain ID is A; never pick a water by residue number alone, because the two
+  chains reuse numbering.
+* `setup/01_prepare_protein.py` now keeps only the ligand copy whose chain matches `--chain` and reports
+  the other copy as removed (fixed in this commit; the old code matched resname + resid only and would
+  have kept both copies, 14 phenol atoms). Run it with `--chain A`, and check its printout says
+  "KEPT ligand ... 7 atoms" (phenol) or "6 atoms" (bromoimidazole heavy atoms) and lists the chain B
+  copy under REMOVED.
+* Protein altlocs differ by chain and by entry (chain A only matters):
+  4I7L-A: Cys21, Asn55, Asn68, Asp72, Phe114, Asn116, Arg137, Gln141, Cys142.
+  4I7P-A: Asn68, Asp72, Asn116, Gln141, Cys142, Arg148, Thr152.
+  Water altlocs exist (16 atoms in 4I7L, 28 in 4I7P) but all waters are removed anyway.
+* Final check before solvating: exactly one protein chain (residues 1–164), exactly one ligand, zero
+  crystal waters. Print these three counts in the report.
+
+---
+
 ## PART B — build 4I7L (L99A/M102H + phenol), His102 = HIE, stop before production
 
 Checked facts about **4I7L** (1.52 Å):
@@ -124,8 +158,9 @@ chains A and B):
   unprotonated ND1 (acceptor–acceptor). So fixing HIE favours T4 by construction. That is a modelling
   assumption, not a result.
 
-C1. Prep chain A of 4I7P exactly as B1–B3 (same residues, His102 HIE, pH 5.0, CYX 21–142). Report any
-    difference from 4I7L in altlocs or PROPKA assignments.
+C1. Prep chain A of 4I7P exactly as B1–B3 (chain A only, see "ONE CHAIN ONLY"; residues 1–164,
+    His102 HIE, pH 5.0, CYX 21–142). Its chain A altlocs differ from 4I7L (listed above). Report any
+    difference from 4I7L in PROPKA assignments.
 C2. Parametrise each tautomer separately (own SDF, own AM1-BCC charges, net charge 0), keeping the
     crystal heavy-atom names. Verify bonding/aromaticity for each; check parmchk2 for ATTN lines (Br).
     Note in the report: fixed-charge GAFF2 has no σ-hole on Br (known limitation).

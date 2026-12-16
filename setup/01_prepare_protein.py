@@ -154,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     removed_solvent: Counter = Counter()
     removed_other: dict[tuple[str, int], int] = defaultdict(int)
     other_chains: Counter = Counter()
+    other_chain_ligand: Counter = Counter()
     altloc_report: dict = {}
 
     for line in text:
@@ -174,8 +175,14 @@ def main(argv: list[str] | None = None) -> int:
             continue
 
         # HETATM
+        # Only the ligand copy that belongs to the kept protein chain. Multi-chain
+        # entries (e.g. 4I7L, 4I7P: chains A and B, ligand 202 in each) carry one
+        # copy per chain; keeping both would put two ligands in one box.
         if a["resname"] == args.ligand_resname and a["resseq"] == args.ligand_resid:
-            kept_ligand.append(a)
+            if a["chain"] in ("", args.chain):
+                kept_ligand.append(a)
+            else:
+                other_chain_ligand[a["chain"]] += 1
         elif a["resname"] in KEEPABLE_WATER_RESNAMES and a["resseq"] in keep_waters \
                 and a["chain"] in ("", args.chain):
             kept_water_atoms.append(a)
@@ -310,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
             "solvent_and_cryo": dict(removed_solvent),
             "other_hetatm": {f"{rn}{ri}": n for (rn, ri), n in sorted(removed_other.items())},
             "atoms_in_other_chains": dict(other_chains),
+            "ligand_copies_in_other_chains": dict(other_chain_ligand),
         },
         "altlocs": {k: (v if not isinstance(v, Counter) else {str(kk): vv for kk, vv in v.items()})
                     for k, v in altloc_report.items()},
@@ -336,7 +344,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {n:4d} atoms  {rn}{ri}")
     for ch, n in sorted(other_chains.items()):
         print(f"  {n:4d} atoms  chain {ch} protein")
-    if not removed_solvent and not removed_other and not other_chains:
+    for ch, n in sorted(other_chain_ligand.items()):
+        print(f"  {n:4d} atoms  chain {ch} ligand copy {args.ligand_resname}{args.ligand_resid}")
+    if not removed_solvent and not removed_other and not other_chains and not other_chain_ligand:
         print("  nothing")
 
     if keep_waters:
