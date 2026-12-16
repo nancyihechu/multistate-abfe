@@ -3,6 +3,9 @@
 # The first call submits the whole leg; later calls submit only what is left.
 #
 #   bash run/resubmit_unfinished.sh [--dry-run] complex|ligand
+#   DATA=/path/to/abfe-m102h bash run/resubmit_unfinished.sh \
+#       [--dry-run] [--wait] --m102h-phenol first|rest complex
+# The second batch requires ten completed windows and a <=30 GPU-h projection.
 #
 # Refuses to submit while jobs for the leg are still queued or running (no window
 # can run twice, and the cap of 10 holds). Windows with a FAILED marker are
@@ -10,26 +13,57 @@
 set -euo pipefail
 
 DRY=0
-[[ ${1:-} == --dry-run ]] && { DRY=1; shift; }
+batch=""
+wait_args=()
+while [[ ${1:-} == --* ]]; do
+    case $1 in
+        --dry-run) DRY=1; shift ;;
+        --wait) wait_args=(--wait); shift ;;
+        --m102h-phenol) batch=${2:?first or rest}; shift 2 ;;
+        *) echo "unknown option: $1"; exit 2 ;;
+    esac
+done
 LEG=${1:?usage: resubmit_unfinished.sh [--dry-run] complex|ligand}
+if [[ -n $batch ]]; then
+    : "${DATA:?set DATA to the abfe-m102h directory}"
+fi
 DATA=${DATA:-/cluster/pixstor/dkhf3-lab/users/nancy/abfe-pilot}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-case $LEG in
-    complex)
+first=0
+RUNDIR=$DATA/06_prod_pilot/$LEG
+NAME=abfe_pilot_$LEG
+case "$batch:$LEG" in
+    first:complex|rest:complex)
+        DATA=$(realpath "$DATA")
+        MDPDIR=$DATA/05_windows_phenol/complex/mdp
+        CONF=$DATA/04_equil_phenol/md10.gro
+        TOPOL=$DATA/03_boxes_phenol/complex/complex_restrained.top
+        RUNDIR=$DATA/06_prod_phenol/complex
+        NAME=abfe_m102h_phenol
+        export TIMING_TSV=$DATA/06_prod_phenol/timing.tsv
+        export PROD_NSTEPS=1000000
+        [[ -s $CONF && -s $TOPOL && -s $MDPDIR/prod.33.mdp ]] || exit 2
+        grep -qx 'stage=prod failed=0 total_warnings=0 total_notes=0' \
+            "$DATA/06_prod_phenol/preflight/check.log" || exit 2
+        N=10
+        if [[ $batch == rest ]]; then
+            first=10
+            N=34
+            python3 "$HERE/phenol_cost_gate.py" "$DATA/06_prod_phenol"
+        fi ;;
+    :complex)
         N=34
         MDPDIR=$DATA/03_windows_w401/complex/mdp
         CONF=$DATA/04_equil_w401/md10.gro
         TOPOL=$DATA/03_boxes_w401/complex/complex_restrained.top ;;
-    ligand)
+    :ligand)
         N=20
         MDPDIR=$DATA/03_windows/ligand/mdp
         CONF=$DATA/03_boxes/ligand/ligand.gro
         TOPOL=$DATA/03_boxes/ligand/ligand.top ;;
-    *) echo "unknown leg: $LEG"; exit 2 ;;
+    *) echo "unknown batch/leg: $batch:$LEG"; exit 2 ;;
 esac
-RUNDIR=$DATA/06_prod_pilot/$LEG
-NAME=abfe_pilot_$LEG
 
 queued=$(squeue -h -u "$USER" -n "$NAME" -o '%i %T')
 if [[ -n $queued ]]; then
@@ -39,9 +73,13 @@ if [[ -n $queued ]]; then
 fi
 
 todo=() failed=()
-for ((i = 0; i < N; i++)); do
+for ((i = first; i < N; i++)); do
     d=$RUNDIR/lambda.$(printf '%02d' "$i")
-    [[ -f $d/prod.gro ]] && continue
+    if [[ -n $batch ]]; then
+        [[ -f $d/COMPLETE ]] && continue
+    elif [[ -f $d/prod.gro ]]; then
+        continue
+    fi
     if [[ -f $d/FAILED ]]; then failed+=("$i"); else todo+=("$i"); fi
 done
 [[ ${#failed[@]} -gt 0 ]] && echo "$LEG: FAILED windows, NOT resubmitted: ${failed[*]}"
@@ -56,13 +94,15 @@ for i in "${todo[@]:1}"; do
 done
 flush
 
-cmd=(sbatch --parsable --job-name="$NAME" --array="${spec}%10"
+export LEG MDPDIR RUNDIR CONF TOPOL
+export PROD_NSTEPS=${PROD_NSTEPS:-1000000}
+cmd=(sbatch --parsable "${wait_args[@]}" --job-name="$NAME" --array="${spec}%10"
      --output="$RUNDIR/lambda.%2a/slurm_%A.out"
-     --export=ALL,LEG="$LEG",MDPDIR="$MDPDIR",RUNDIR="$RUNDIR",CONF="$CONF",TOPOL="$TOPOL",PROD_NSTEPS="${PROD_NSTEPS:-1000000}"
+     --export=ALL
      "$HERE/submit_production.sh")
 if (( DRY )); then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
 
 # SLURM opens --output before the script runs, so the directories must exist.
 for i in "${todo[@]}"; do mkdir -p "$RUNDIR/lambda.$(printf '%02d' "$i")"; done
-jobid=$("${cmd[@]}")
-echo "$LEG: submitted job $jobid, --array=${spec}%10"
+echo "$LEG: submitting --array=${spec}%10"
+"${cmd[@]}"

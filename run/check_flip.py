@@ -74,16 +74,112 @@ def whole_pocket(protein, ligand, ix, box):
     ligand.translate(minimize_vectors(delta[None], box)[0] - delta)
 
 
+def m102h_diagnostics(prod_dir, output, restraints, windows, flagged):
+    """Measure in topology order, with minimum-image vectors for every coordinate.
+
+    All observables here are invariant under rigid Cα fits. Unlike the pilot,
+    there is no reference crystal water: count any water near O1.
+    """
+    import matplotlib
+    from MDAnalysis.lib.distances import calc_angles, calc_dihedrals, distance_array
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    data = json.loads(restraints.read_text())
+    anchors = data["anchor_atoms"]
+    labels = anchors["ligand"][::-1] + anchors["protein"]
+    if [a["name"] for a in labels] != ["C5", "O1", "C4", "CA", "C", "N"]:
+        raise ValueError("expected phenol C4/O1/C5 + Ala99 CA/C, Ile100 N")
+    names = ["r_A", "theta_A", "theta_B", "phi1", "phi2", "phi3", "O1_ND1_A",
+             "hydroxyl", "flip", "nearest_water_A"]
+    summary = {}
+    reference = None
+    for w in windows:
+        u = read_window(prod_dir / f"lambda.{w:02d}", output)
+        for a in labels:
+            atom = u.atoms[a["index_gromacs_1based"] - 1]
+            if (atom.name, atom.resid, atom.resname) != (a["name"], a["resid"], a["resname"]):
+                raise ValueError(f"window {w}: anchor {a} does not match {atom}")
+        chain = u.atoms[[a["index_gromacs_1based"] - 1 for a in labels]]
+        lig = {a.name: a for a in u.select_atoms("resname LIG")}
+        nd1, = u.select_atoms("resname HIE and resid 102 and name ND1")
+        ox = u.select_atoms("resname WAT and name O")
+        if not len(ox) or lig["H6"] not in lig["O1"].bonded_atoms:
+            raise ValueError("missing water oxygens or incorrect hydroxyl H")
+        rows = []
+        for ts in u.trajectory:
+            box = ts.dimensions
+            p = chain.positions
+            o = lig["O1"].position
+            c2, c1 = lig["C2"].position, lig["C1"].position
+            rows.append([
+                ts.time, distance_array(p[2:3], p[3:4], box=box)[0, 0],
+                np.degrees(calc_angles(*p[2:5], box=box)),
+                np.degrees(calc_angles(*p[1:4], box=box)),
+                *(np.degrees(calc_dihedrals(*p[i:i + 4], box=box)) for i in range(3)),
+                distance_array(o[None], nd1.position[None], box=box)[0, 0],
+                np.degrees(calc_dihedrals(c2, c1, o, lig["H6"].position, box=box)),
+                np.degrees(calc_dihedrals(c2, c1, p[2], p[3], box=box)),
+                distance_array(o[None], ox.positions, box=box).min(),
+            ])
+        values = np.asarray(rows)
+        t = values[:, 0]
+        if len(t) != 201 or not np.allclose(t, np.arange(201) * 10) or not np.isfinite(values).all():
+            raise ValueError(f"window {w}: incomplete or non-finite trajectory")
+        np.savetxt(output / f"coordinates.{w:02d}.csv", values, fmt="%.6f", delimiter=",",
+                   header="time_ps," + ",".join(names), comments="")
+        series = dict(zip(names, values[:, 1:].T, strict=True))
+        if reference is None:
+            reference = {k: float(series[k][0]) for k in ("flip", "hydroxyl", "phi1")}
+        stats = {}
+        for key, y in series.items():
+            if key in ("flip", "hydroxyl", "phi1", "phi2", "phi3"):
+                stats[key] = circ(y)
+            else:
+                stats[key] = {"mean": float(y.mean()), "sd": float(y.std())}
+            if key in reference:
+                outside = np.abs(wrap180(y - reference[key])) >= 90
+                stats[key].update({
+                    "reference_deg": reference[key], "other_frames": int(outside.sum()),
+                    "changes_ps": t[1:][np.diff(outside)].tolist(),
+                })
+        near = series["nearest_water_A"] <= 3.5
+        stats["water_frames"] = int(near.sum())
+        stats["water_pct"] = 100 * float(near.mean())
+        stats["water_pct_after_200ps"] = 100 * float(near[t >= 200].mean())
+        stats["contact_pct"] = 100 * float((series["O1_ND1_A"] < 3.5).mean())
+        summary[w] = stats
+        if w in flagged:
+            fig, axes = plt.subplots(5, 2, figsize=(11, 10), sharex=True)
+            for ax, (key, y) in zip(axes.flat, series.items(), strict=True):
+                ax.plot(t / 1000, y, ".", ms=2.5)
+                ax.axvspan(0, 0.2, color="grey", alpha=.15)
+                ax.set_ylabel(key if key.endswith("_A") else key + " (°)")
+            fig.suptitle(f"Window {w}: full trajectory (shaded: discarded 200 ps)")
+            fig.supxlabel("Time (ns)")
+            fig.tight_layout()
+            fig.savefig(output.parent / "figures" / f"flagged_{w:02d}.png", dpi=150)
+            plt.close(fig)
+    (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--prod-dir", type=Path, required=True)
     ap.add_argument("--windows", default="0-10")
     ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--restraints", type=Path, help="M102H phenol restraints.json (instead of pilot)")
+    ap.add_argument("--flagged", type=int, nargs="*", default=[])
     a = ap.parse_args()
     from MDAnalysis.analysis.align import rotation_matrix
     from MDAnalysis.lib.distances import calc_angles, calc_dihedrals, distance_array
 
     a.out_dir.mkdir(parents=True, exist_ok=True)
+    if a.restraints:
+        (a.out_dir.parent / "figures").mkdir(exist_ok=True)
+        m102h_diagnostics(a.prod_dir, a.out_dir, a.restraints, parse_windows(a.windows), a.flagged)
+        return
     per_window, traces = {}, {}
     ref_theta = ref_h6 = ref_ca = None
 

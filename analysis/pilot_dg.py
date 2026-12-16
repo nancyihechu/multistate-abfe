@@ -6,6 +6,10 @@ Reads ``06_prod_pilot/{complex,ligand}/lambda.NN/`` under the data root and writ
 ``06_prod_pilot/results.json`` and ``06_prod_pilot/figures/``. It stops on anything
 unexpected (missing or short window, wrong lambda state, ΔG_confine mismatch).
 
+For a complex-only run use --data PATH/06_prod_phenol --reuse-water
+PATH/06_prod_pilot/results.json --restraints PATH/05_restraints_phenol/restraints.json.
+Outputs then go directly under --data, never alongside the reused water file.
+
 Two environment notes. In the analysis env jax is installed but cannot import
 (NumPy ABI mismatch), so it is hidden and pymbar uses its NumPy solver. That env
 has no MDAnalysis, so the cavity-water step re-runs this file with the
@@ -124,13 +128,62 @@ def endpoint(est, kT: float) -> tuple[float, float]:
     return float(est.delta_f_.iloc[0, -1]) * kT, float(est.d_delta_f_.iloc[0, -1]) * kT
 
 
+def sample_diagnostics(leg, prod, kept, figdir):
+    import matplotlib.pyplot as plt
+    from alchemlyb.preprocessing.subsampling import u_nk2series
+    from pymbar.timeseries import statistical_inefficiency
+
+    rows = []
+    for w, (df, sub, state) in enumerate(zip(prod, kept, schedule(leg), strict=True)):
+        # Same adjacent energy difference and PyMBAR estimator as decorrelate_u_nk.
+        g = float(statistical_inefficiency(u_nk2series(df, method="dE")))
+        if len(sub) != math.ceil(len(df) / math.ceil(g)):
+            stop(f"{leg} {w}: retained count inconsistent with conservative subsampling")
+        coul, vdw, bonded = state
+        rows.append({
+            "window": w, "bonded": bonded, "coul": coul, "vdw": vdw, "g": g,
+            "tau_ps": (g - 1) * FRAME_PS / 2, "kept": len(sub), "below_100": len(sub) < 100,
+        })
+    with (figdir.parent / f"samples_{leg}.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    fig, ax = plt.subplots(figsize=(10, 4))
+    ax.bar(range(len(rows)), [r["kept"] for r in rows],
+           color=["firebrick" if r["below_100"] else "steelblue" for r in rows])
+    ax.axhline(100, ls="--", color="black", lw=1)
+    ax.set(yscale="log", xlabel="Window", ylabel="Samples kept", xticks=range(len(rows)),
+           title=f"{leg}: conservative subsampling after {BURN_PS:g} ps")
+    fig.tight_layout()
+    fig.savefig(figdir / f"samples_{leg}.png", dpi=150)
+    plt.close(fig)
+    return rows
+
+
+def convergence(kept, kT, full):
+    # alchemlyb 2.1's forward_backward_convergence drops len(df) % 10 samples
+    # even at 100%, including entire windows with fewer than ten kept samples.
+    curves = {"Forward": [], "Backward": [], "Forward_Error": [], "Backward_Error": []}
+    for i in range(1, 11):
+        sizes = [max(1, len(d) * i // 10) for d in kept]
+        for direction in ("Forward", "Backward"):
+            if i == 10:
+                value, sigma = full
+            else:
+                chunks = [d.iloc[:n] if direction == "Forward" else d.iloc[-n:]
+                          for d, n in zip(kept, sizes, strict=True)]
+                value, sigma = endpoint(fit(chunks), kT)
+            curves[direction].append(value)
+            curves[direction + "_Error"].append(sigma)
+    return curves
+
+
 def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
     alchemlyb, _ = _import_estimators()
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from alchemlyb.convergence import forward_backward_convergence
     from alchemlyb.estimators import BAR
 
     from analysis.units import kT_kcal
@@ -138,6 +191,7 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
     kT = kT_kcal(T_K)
     prod = [d[times(d) - times(d).min() >= BURN_PS - 1e-6] for d in raw]
     kept = decorrelate(prod)
+    diagnostics = sample_diagnostics(leg, prod, kept, figdir)
     mbar = fit(kept)
     bar = BAR().fit(alchemlyb.concat(kept))
     g_mbar, s_mbar = endpoint(mbar, kT)
@@ -160,9 +214,7 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
     plt.close(fig)
 
     # Forward / reverse.
-    fb = forward_backward_convergence(kept, estimator="MBAR", num=10)
-    cols = ["Forward", "Forward_Error", "Backward", "Backward_Error"]
-    c = {k: (fb[k].to_numpy(dtype=float) * kT).tolist() for k in cols}
+    c = convergence(kept, kT, (g_mbar, s_mbar))
     x = np.arange(1, 11) / 10
     fig, ax = plt.subplots(figsize=(7, 4.5))
     ax.errorbar(x, c["Forward"], c["Forward_Error"], marker="o", capsize=3, label="forward")
@@ -185,8 +237,10 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
         mid = (t.min() + t.max()) / 2
         first.append(d[t < mid])
         second.append(d[t >= mid])
-    g1, s1 = endpoint(fit(decorrelate(first)), kT)
-    g2, s2 = endpoint(fit(decorrelate(second)), kT)
+    m1, m2 = fit(decorrelate(first)), fit(decorrelate(second))
+    g1, s1 = endpoint(m1, kT)
+    g2, s2 = endpoint(m2, kT)
+    adjacent_shift = np.diag(m2.delta_f_.to_numpy() - m1.delta_f_.to_numpy(), k=1) * kT
     diff, sd = g2 - g1, math.hypot(s1, s2)
 
     # Supplementary: same data with equal sample counts (every 10th frame, no
@@ -213,10 +267,12 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
         "n_windows": len(raw),
         "samples_after_burnin": [len(d) for d in prod],
         "samples_kept": [len(d) for d in kept],
+        "diagnostics": diagnostics,
         "mbar": {"dG_kcal": g_mbar, "sigma_kcal": s_mbar},
         "bar": {"dG_kcal": g_bar, "sigma_kcal": s_bar},
         "mbar_minus_bar_kcal": g_mbar - g_bar,
         "overlap": {
+            "matrix": ov.tolist(),
             "neighbour": neigh,
             "min": neigh[imin],
             "min_pair": [imin, imin + 1],
@@ -228,16 +284,20 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
             "first_kcal": g1, "first_sigma_kcal": s1,
             "second_kcal": g2, "second_sigma_kcal": s2,
             "diff_kcal": diff, "sigma_diff_kcal": sd,
+            "adjacent_shift_kcal": adjacent_shift.tolist(),
             "flag": abs(diff) > 2 * sd or abs(diff) > 0.5,
         },
     }
 
 
-def confine(data: Path) -> dict:
+def confine(data: Path, restraints: Path | None = None) -> dict:
     from analysis.restraints import boresch_correction
 
-    j = json.loads((data / "05_restraints_w401/restraints.json").read_text())["correction"]
-    itp = (data / "05_restraints_w401/boresch_intermolecular.itp").read_text()
+    path = restraints or data / "05_restraints_w401/restraints.json"
+    j = json.loads(path.read_text())["correction"]
+    if j["temperature_K"] != T_K:
+        stop(f"wrong restraint temperature in {path}")
+    itp = path.with_name("boresch_intermolecular.itp").read_text()
     section, rows = None, {"bonds": [], "angles": [], "dihedrals": []}
     for line in itp.splitlines():
         m = re.match(r"\s*\[\s*(\w+)\s*\]", line)
@@ -255,12 +315,13 @@ def confine(data: Path) -> dict:
         K_phiA=float(d[0][8]), K_phiB=float(d[1][8]), K_phiC=float(d[2][8]), T=T_K,
     )
     v = float(j["dG_confine_kcal"])
-    if f"{v:.3f}" != f"{EXPECTED_CONFINE:.3f}":
+    if restraints is None and f"{v:.3f}" != f"{EXPECTED_CONFINE:.3f}":
         stop(f"ΔG_confine in restraints.json is {v:.4f}, expected +{EXPECTED_CONFINE}")
-    if abs(c.dG_confine_kcal - EXPECTED_CONFINE) > 0.002:
+    if not math.isclose(c.dG_confine_kcal, v, abs_tol=0.002):
         stop(f"ΔG_confine recomputed from the itp is {c.dG_confine_kcal:.4f}, "
-             f"expected +{EXPECTED_CONFINE}")
-    return {"dG_confine_kcal": v, "recomputed_from_itp_kcal": c.dG_confine_kcal}
+             f"expected {v}")
+    return {"dG_confine_kcal": v, "recomputed_from_itp_kcal": c.dG_confine_kcal,
+            "source": str(path)}
 
 
 def restraint_sanity() -> dict:
@@ -273,13 +334,15 @@ def restraint_sanity() -> dict:
 
 
 def cavity_worker(root: Path, windows) -> dict:
-    import MDAnalysis as mda
     from MDAnalysis.lib.distances import distance_array
+
+    sys.path.insert(0, str(REPO))
+    from run.check_flip import read_window
 
     out = {}
     for w in windows:
         d = root / "complex" / f"lambda.{w:02d}"
-        u = mda.Universe(str(d / "prod.tpr"), str(d / "prod.xtc"))
+        u = read_window(d, root / "figures")
         wat, phe = u.atoms[2668], u.atoms[2608]
         if (wat.resname, wat.name) != ("WAT", "O") or (phe.resname, phe.name) != ("LIG", "O1"):
             stop(f"atom 2669/2609 are {wat.resname} {wat.name} / {phe.resname} {phe.name}")
@@ -305,27 +368,42 @@ def cavity_worker(root: Path, windows) -> dict:
     return out
 
 
-def cost(root: Path) -> dict:
+def cost(root: Path, *, complex_only=False) -> dict:
     out = {}
-    for leg in LEGS:
-        f = root / leg / "timing.tsv"
+    for leg in (("complex",) if complex_only else LEGS):
+        f = (root if complex_only else root / leg) / "timing.tsv"
         if not f.is_file():
             stop(f"{f} is missing")
         rows = list(csv.reader(f.open(), delimiter="\t"))
         windows: dict[str, dict] = {}
-        for _, w, stage, job, host, gpu, _nsday, wall in rows:
+        for row_leg, w, stage, job, host, gpu, nsday, wall, *ns in rows:
+            if row_leg != leg:
+                stop(f"unexpected {row_leg} timing in {f}")
             x = windows.setdefault(w, {"prod_wall_s": 0.0, "other_wall_s": 0.0,
-                                       "gpus": set(), "jobs": set(), "segments": 0})
+                                       "gpus": set(), "jobs": set(), "segments": 0,
+                                       "stage_ns": {}, "logged_prod_rates": []})
+            if complex_only:
+                x["stage_ns"][stage] = x["stage_ns"].get(stage, 0) + float(ns[0])
+                if stage == "prod":
+                    x["logged_prod_rates"].append(float(nsday))
             x["prod_wall_s" if stage == "prod" else "other_wall_s"] += float(wall)
             x["gpus"].add(f"{gpu} ({host})")
             x["jobs"].add(job)
             x["segments"] += stage == "prod"
         per = {}
+        if set(windows) != {f"{i:02d}" for i in range(len(schedule(leg)))}:
+            stop(f"missing or unexpected windows in {f}")
         for w, x in sorted(windows.items()):
+            if complex_only and any(not math.isclose(x["stage_ns"].get(stage, -1), expected,
+                                                     abs_tol=1e-5) for stage, expected in
+                                    (("em", 0), ("nvt", .1), ("npt", 1), ("prod", 2))):
+                stop(f"incomplete timing for {leg} window {w}")
             if x["prod_wall_s"] <= 0:
                 stop(f"{leg} window {w} has no prod timing")
+            rates = x["logged_prod_rates"]
             per[w] = {**x, "gpus": sorted(x["gpus"]), "jobs": sorted(x["jobs"]),
-                      "prod_ns_per_day": (PROD_PS / 1000) * 86400 / x["prod_wall_s"]}
+                      "prod_ns_per_day": rates[0] if len(rates) == 1 else
+                      (PROD_PS / 1000) * 86400 / x["prod_wall_s"]}
         rates = [p["prod_ns_per_day"] for p in per.values()]
         prod_h = sum(p["prod_wall_s"] for p in per.values()) / 3600
         other_h = sum(p["other_wall_s"] for p in per.values()) / 3600
@@ -339,21 +417,43 @@ def cost(root: Path) -> dict:
     return out
 
 
+def reuse_water(path: Path) -> dict:
+    pilot = json.loads(path.read_text())
+    water = pilot["legs"]["ligand"]
+    if pilot["temperature_K"] != T_K or water["n_windows"] != len(schedule("ligand")):
+        stop("pilot water temperature or window count mismatch")
+    mbar = water["mbar"]
+    if not math.isfinite(mbar["dG_kcal"]) or not 0 < mbar["sigma_kcal"] < math.inf:
+        stop("invalid pilot water estimate or uncertainty")
+    return {**water, "reused_from": str(path)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data", type=Path, default=DATA)
+    ap.add_argument("--reuse-water", type=Path, help="pilot results.json; --data is the new production folder")
+    ap.add_argument("--restraints", type=Path, help="complex restraints.json with adjacent Boresch itp")
+    ap.add_argument("--mda-python", default=MDA_PYTHON)
     ap.add_argument("--cavity-worker", action="store_true")
     args = ap.parse_args()
-    root = args.data / "06_prod_pilot"
+    if bool(args.reuse_water) != bool(args.restraints):
+        ap.error("supply --reuse-water and --restraints together")
+    complex_only = args.reuse_water is not None
+    root = args.data if complex_only else args.data / "06_prod_pilot"
+    if complex_only and (not (root / "complex").is_dir() or root.resolve() == DATA.resolve()
+                         or root.resolve() == args.reuse_water.resolve().parent):
+        ap.error("--data must be a separate production directory containing complex/")
     if args.cavity_worker:
         print(json.dumps(cavity_worker(root, CAVITY_WINDOWS)))
         return
 
+    water = reuse_water(args.reuse_water) if complex_only else None
+    correction = confine(args.data, args.restraints)
     figdir = root / "figures"
     figdir.mkdir(exist_ok=True)
     res = {"temperature_K": T_K, "burn_in_ps": BURN_PS, "replicates": 1,
-           "boresch": confine(args.data), "legs": {}}
-    for leg in LEGS:
+           "boresch": correction, "legs": {"ligand": water} if complex_only else {}}
+    for leg in (("complex",) if complex_only else LEGS):
         res["legs"][leg] = analyse_leg(leg, load_leg(leg, root), figdir)
     res["restraint_sanity"] = restraint_sanity()
     wat, cplx = res["legs"]["ligand"]["mbar"], res["legs"]["complex"]["mbar"]
@@ -362,12 +462,22 @@ def main() -> None:
         "sigma_kcal": math.hypot(wat["sigma_kcal"], cplx["sigma_kcal"]),
         "note": "one replicate: sigma is statistical only and underestimates the true error",
     }
-    worker = subprocess.run(
-        [MDA_PYTHON, __file__, "--cavity-worker", "--data", str(args.data)],
-        check=True, stdout=subprocess.PIPE, text=True,
-    )
-    res["cavity_water"] = json.loads(worker.stdout)
-    res["cost"] = cost(root)
+    if complex_only:
+        coord = root / "coordinates"
+        flags = [str(x["window"]) for x in res["legs"]["complex"]["diagnostics"] if x["below_100"]]
+        subprocess.run([
+            args.mda_python, str(REPO / "run/check_flip.py"), "--prod-dir", str(root / "complex"),
+            "--windows", "0-33", "--out-dir", str(coord), "--restraints", str(args.restraints),
+            "--flagged", *flags,
+        ], check=True)
+        res["coordinates"] = json.loads((coord / "summary.json").read_text())
+    else:
+        worker = subprocess.run(
+            [args.mda_python, __file__, "--cavity-worker", "--data", str(args.data)],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        res["cavity_water"] = json.loads(worker.stdout)
+    res["cost"] = cost(root, complex_only=complex_only)
     (root / "results.json").write_text(json.dumps(res, indent=2) + "\n")
     print(json.dumps({"binding": res["binding"], "legs": {
         k: {x: v[x] for x in ("mbar", "bar", "half_split")} for k, v in res["legs"].items()

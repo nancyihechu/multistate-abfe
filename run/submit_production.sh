@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pilot production: one SLURM array task = one lambda window.
+# Production: one SLURM array task = one lambda window.
 # EM -> NVT -> NPT -> production (length PROD_NSTEPS), restart-safe.
 # Based on run/submit_array.sh. Normally submitted by run/resubmit_unfinished.sh,
 # which sets the paths, the array range and the output location.
@@ -10,6 +10,7 @@
 #   RUNDIR  leg output directory; the window runs in RUNDIR/lambda.NN
 #   CONF    starting coordinates (.gro), also the position-restraint reference
 #   TOPOL   topology (.top)
+#   TIMING_TSV (optional) shared stage log with an extra simulated_ns column
 #
 # Exit codes: 0 = window complete; 75 = out of wall time, resubmit to continue;
 # anything else = a real failure (also leaves lambda.NN/FAILED).
@@ -90,24 +91,44 @@ build_pilot_mdp
 # Performance:/Time: lines. Do not count lines: on append GROMACS truncates the
 # previous segment's Performance line.
 log_cost() {
-    local stage=$1 rc=$2 t0=$3 nsday=NA wall
+    local stage=$1 rc=$2 t0=$3 nsday=NA wall ns=0
     wall=$(( $(date +%s) - t0 ))
     if (( rc == 0 )) && grep -q '^Performance:' "${stage}.log"; then
         nsday=$(awk '/^Performance:/ {v=$2} END {print v}' "${stage}.log")
         wall=$(awk '/^ *Time:/ {v=$3} END {print v}' "${stage}.log")
         [[ $stage == em ]] && nsday=NA
     fi
+    local timing=${TIMING_TSV:-${RUNDIR}/timing.tsv}
     (
         flock 9
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$LEG" "$W" "$stage" "$JOB" "$HOST" "$GPU" "$nsday" "$wall" >> "${RUNDIR}/timing.tsv"
-    ) 9>> "${RUNDIR}/.timing.lock"
+        if [[ -n ${TIMING_TSV:-} ]]; then
+            if [[ $stage != em ]]; then
+                ns=$(awk -v n="$((stop_step - start_step))" '$1=="dt" {print n*$3/1000}' "${stage}_out.mdp")
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$LEG" "$W" "$stage" "$JOB" "$HOST" "$GPU" "$nsday" "$wall" "$ns" >> "$timing"
+        else
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$LEG" "$W" "$stage" "$JOB" "$HOST" "$GPU" "$nsday" "$wall" >> "$timing"
+        fi
+    ) 9>> "${timing}.lock"
+}
+
+checkpoint_step() {
+    ${GMX} dump -cp "$1.cpt" 2>"$1.checkpoint.log" |
+        awk '$1=="step" && $2=="=" {step=$3} END {if (step !~ /^[0-9]+$/) exit 1; print step}'
 }
 
 PREV="${CONF}"
 PREV_CPT=""
 for STAGE in em nvt npt prod; do
-    if [[ -f ${STAGE}.gro ]]; then
+    start_step=0
+    if [[ $STAGE != em && -s ${STAGE}.cpt ]]; then
+        start_step=$(checkpoint_step "$STAGE")
+        [[ -s ${STAGE}.tpr ]] || { echo "Missing TPR for $STAGE checkpoint"; exit 4; }
+    fi
+    if [[ -s ${STAGE}.gro ]] && { [[ $STAGE == em ]] ||
+        [[ $start_step == "$(awk '$1=="nsteps" {print $3}' "${STAGE}_out.mdp")" ]]; }; then
         echo "=== ${STAGE}: already done, skipping ==="
     else
         # Stop 15 min before SLURM would, so mdrun can write its checkpoint.
@@ -134,15 +155,26 @@ for STAGE in em nvt npt prod; do
         t0=$(date +%s)
         rc=0
         ${GMX} mdrun "${args[@]}" || rc=$?
+        stop_step=$start_step
+        if [[ $STAGE != em && -s ${STAGE}.cpt ]]; then
+            stop_step=$(checkpoint_step "$STAGE")
+        fi
         log_cost "${STAGE}" "$rc" "$t0"
         (( rc == 0 )) || { echo "mdrun ${STAGE} failed, rc=${rc}"; exit "$rc"; }
 
-        # A -maxh stop exits 0 but writes no .gro. Do not go on to the next stage.
-        if [[ ! -f ${STAGE}.gro ]]; then
-            [[ -f ${STAGE}.cpt ]] || { echo "${STAGE}: no .gro and no .cpt"; exit 4; }
+        # Even a partial run may have a final .gro. Trust the checkpoint step.
+        if [[ $STAGE != em ]]; then
+            target=$(awk '$1=="nsteps" {print $3}' "${STAGE}_out.mdp")
+            [[ -s ${STAGE}.cpt && $stop_step -le $target ]] || exit 4
+            if (( stop_step < target )); then
+                echo "${STAGE}: checkpoint at $stop_step / $target; resubmit to continue"
+                exit 75
+            fi
+        elif [[ ! -s em.gro && -s em.cpt ]]; then
             echo "${STAGE}: stopped at -maxh with a checkpoint; resubmit to continue"
             exit 75
         fi
+        [[ -s ${STAGE}.gro ]] || { echo "${STAGE}: missing .gro"; exit 4; }
     fi
     PREV="${STAGE}.gro"
     [[ ${STAGE} != em ]] && PREV_CPT="${STAGE}.cpt"
@@ -151,4 +183,5 @@ done
 grep -E 'tasks will|GPU selected|Mapping of GPU|Using GPU|on the (GPU|CPU)' prod.log \
     > prod_gpu_tasks.txt || true
 [[ -s dhdl.xvg ]] || { echo "prod finished but dhdl.xvg is missing or empty"; exit 5; }
+touch COMPLETE
 echo "$(date -Is) window ${W} complete"
