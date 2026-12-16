@@ -88,7 +88,13 @@ def load_leg(leg: str, root: Path) -> list:
             if not (d / f).is_file():
                 stop(f"{d / f} is missing")
         u = extract_u_nk(str(d / "dhdl.xvg"), T=T_K)
-        t = u.index.get_level_values("time").to_numpy()
+        # alchemlyb returns pandas nullable Float64, which NumPy ufuncs reject.
+        u = u.astype("float64")
+        for name in u.index.names:
+            u.index = u.index.set_levels(
+                u.index.levels[u.index.names.index(name)].astype("float64"), level=name
+            )
+        t = times(u)
         n = round(PROD_PS / FRAME_PS) + 1
         if len(t) != n or not np.allclose(np.diff(t), FRAME_PS, atol=1e-3):
             stop(f"{leg} window {w}: expected {n} frames {FRAME_PS} ps apart, got {len(t)}")
@@ -183,7 +189,27 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
     g2, s2 = endpoint(fit(decorrelate(second)), kT)
     diff, sd = g2 - g1, math.hypot(s1, s2)
 
+    # Supplementary: same data with equal sample counts (every 10th frame, no
+    # decorrelation). MBAR overlap elements scale with N_j, so very unequal
+    # decorrelated counts can fake poor overlap. Point estimates only.
+    eq = [d.iloc[:18000:10] for d in prod]
+    e_all = fit(eq)
+    e_ov = np.asarray(e_all.overlap_matrix)
+    e_nb = [float(min(e_ov[i, i + 1], e_ov[i + 1, i])) for i in range(len(e_ov) - 1)]
+    e1 = endpoint(fit([d.iloc[:900] for d in eq]), kT)[0]
+    e2 = endpoint(fit([d.iloc[900:] for d in eq]), kT)[0]
+    equal_n = {
+        "samples_per_window": 1800,
+        "mbar_dG_kcal": endpoint(e_all, kT)[0],
+        "overlap_neighbour": e_nb,
+        "overlap_min": min(e_nb),
+        "overlap_min_pair": [int(np.argmin(e_nb)), int(np.argmin(e_nb)) + 1],
+        "pairs_below_0.03": [[i, i + 1] for i, v in enumerate(e_nb) if v < OVERLAP_MIN],
+        "half_split_kcal": [e1, e2],
+    }
+
     return {
+        "equal_n_check": equal_n,
         "n_windows": len(raw),
         "samples_after_burnin": [len(d) for d in prod],
         "samples_kept": [len(d) for d in kept],
@@ -261,16 +287,20 @@ def cavity_worker(root: Path, windows) -> dict:
         ox = u.select_atoms("resname WAT and name O")
         if heavy.n_atoms != 7:
             stop(f"expected 7 ligand heavy atoms, found {heavy.n_atoms}")
-        near, counts = [], []
+        near, counts, t = [], [], []
         for ts in u.trajectory:
             if ts.time < BURN_PS - 1e-3:
                 continue
+            t.append(ts.time)
             box = ts.dimensions
             r = distance_array(phe.position[None], wat.position[None], box=box)[0, 0]
             near.append(r <= 3.5)
             dm = distance_array(heavy.positions, ox.positions, box=box)
             counts.append(int((dm.min(axis=0) <= 4.0).sum()))
-        out[str(w)] = {"frames": len(near), "pct_wat217_within_3.5A": 100 * float(np.mean(near)),
+        ta, na = np.asarray(t), np.asarray(near)
+        blocks = [100 * float(na[(ta >= a) & (ta < a + 400)].mean())
+                  for a in range(0, int(PROD_PS), 400) if ((ta >= a) & (ta < a + 400)).any()]
+        out[str(w)] = {"frames": len(near), "pct_wat217_400ps_blocks": blocks, "pct_wat217_within_3.5A": 100 * float(np.mean(near)),
                        "mean_water_O_within_4A": float(np.mean(counts))}
     return out
 
