@@ -15,6 +15,7 @@ set -euo pipefail
 DRY=0
 batch=""
 wait_args=()
+slurm_args=()
 while [[ ${1:-} == --* ]]; do
     case $1 in
         --dry-run) DRY=1; shift ;;
@@ -43,6 +44,8 @@ case "$batch:$LEG" in
         NAME=abfe_m102h_phenol
         export TIMING_TSV=$DATA/06_prod_phenol/timing.tsv
         export PROD_NSTEPS=1000000
+        # gpu_requeue has idle A100s (preemptible; windows restart from checkpoints).
+        slurm_args=(--partition=gpu_requeue,gpu --time=04:00:00)
         [[ -s $CONF && -s $TOPOL && -s $MDPDIR/prod.33.mdp ]] || exit 2
         grep -qx 'stage=prod failed=0 total_warnings=0 total_notes=0' \
             "$DATA/06_prod_phenol/preflight/check.log" || exit 2
@@ -96,7 +99,7 @@ flush
 
 export LEG MDPDIR RUNDIR CONF TOPOL
 export PROD_NSTEPS=${PROD_NSTEPS:-1000000}
-cmd=(sbatch --parsable "${wait_args[@]}" --job-name="$NAME" --array="${spec}%10"
+cmd=(sbatch --parsable "${wait_args[@]}" "${slurm_args[@]}" --job-name="$NAME" --array="${spec}%10"
      --output="$RUNDIR/lambda.%2a/slurm_%A.out"
      --export=ALL
      "$HERE/submit_production.sh")
