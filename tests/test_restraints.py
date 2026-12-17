@@ -1,7 +1,8 @@
 r"""Tests for the Boresch standard-state correction.
 
-The first test is the one that matters: it reproduces the number the existing,
-working script produced for the LRRK2 runs. Everything else checks that the
+The first test is the one that matters: it reproduces dG_confine for the phenol
+pilot (T4L L99A/M102Q, PDB 1LI2), the project's own setup, reported in
+docs/PILOT_SETUP_REPORT.md on the pilot branch. Everything else checks that the
 refactor did not quietly change behaviour, and pins the analytic scalings that
 make the formula auditable without a reference implementation.
 """
@@ -24,17 +25,23 @@ from analysis.restraints import (
     write_restraints_json,
 )
 
-# The reference geometry from the existing protocol: the restraint block in
-# complex.top reads
-#   [ bonds  ]  4364 5648      0.632 nm,  K = 4184.0
-#   [ angles ]  4366 4364 5648  61.8 deg, K = 41.84
-#               4364 5648 5649 102.7 deg, K = 41.84
-#   [ dihedrals ] three entries, all K = 41.84
-REF = dict(r0=0.632, thA=61.8, thB=102.7)
+# The reference geometry from the phenol pilot (T4L L99A/M102Q, 1LI2): means
+# over the 10 ns unrestrained complex MD, anchors chosen by MDRestraintsGenerator
+# (ligand C5/C6/C1; protein Ala99 CA, Ala99 C, Ile100 N):
+#   r0  (L1-P1)        0.3948 nm, K = 4184.0
+#   thA (L1-P1-P2)     82.9 deg,  K = 41.84
+#   thB (L2-L1-P1)     66.9 deg,  K = 41.84
+#   three dihedrals,   all K = 41.84
+# Rounded to the precision quoted in the project notes; the unrounded means give
+# +7.16199, which agrees to well inside the 5e-4 tolerance below.
+REF = dict(r0=0.3948, thA=82.9, thB=66.9)
 
-#: What the legacy script prints for REF, to three decimals.
-REF_DG_OFF = -6.673
-REF_DG_ON = +6.673
+#: The pilot temperature (ref_t in the production mdp).
+REF_T = 298.0
+
+#: dG for REF at REF_T, to three decimals, kcal/mol.
+REF_DG_OFF = -7.162
+REF_DG_ON = +7.162
 
 
 # ==========================================================================
@@ -43,12 +50,12 @@ REF_DG_ON = +6.673
 
 
 def test_reproduces_the_reference_numbers():
-    """Byte-for-byte agreement with the script this replaces, at its defaults.
+    """Agreement with the phenol pilot's dG_confine at 298 K.
 
-    If this fails, the refactor changed the science and not just the shape of
-    the code.
+    If this fails, the code changed the science and not just the shape of the
+    code.
     """
-    c = boresch_correction(**REF)
+    c = boresch_correction(**REF, T=REF_T)
     assert c.dG_release_kcal == pytest.approx(REF_DG_OFF, abs=5e-4)
     assert c.dG_confine_kcal == pytest.approx(REF_DG_ON, abs=5e-4)
 
@@ -63,9 +70,11 @@ def test_defaults_match_the_legacy_protocol():
         r0=REF["r0"], thA=REF["thA"], thB=REF["thB"],
         K_r=4184.0, K_thA=41.84, K_thB=41.84,
         K_phiA=41.84, K_phiB=41.84, K_phiC=41.84,
-        T=300.0, V0=1.66,
+        T=REF_T, V0=1.66,
     )
     assert explicit.dG_release_kcal == pytest.approx(REF_DG_OFF, abs=5e-4)
+    implicit = boresch_correction(**REF, T=REF_T)
+    assert explicit.dG_release_kcal == implicit.dG_release_kcal
 
 
 def test_independent_reimplementation_of_the_formula():
@@ -75,17 +84,19 @@ def test_independent_reimplementation_of_the_formula():
     a sum of logs rather than a product, so a mis-set exponent in either version
     shows up as a disagreement.
     """
-    kT = u.KB_KJ * 300.0
+    kT = u.KB_KJ * REF_T
     log_bracket = (
         math.log(8.0) + 2 * math.log(math.pi) + math.log(1.66)
-        - 2 * math.log(0.632)
-        - math.log(math.sin(math.radians(61.8)))
-        - math.log(math.sin(math.radians(102.7)))
+        - 2 * math.log(0.3948)
+        - math.log(math.sin(math.radians(82.9)))
+        - math.log(math.sin(math.radians(66.9)))
         + 0.5 * (math.log(4184.0) + 5 * math.log(41.84))
         - 3 * (math.log(2.0) + math.log(math.pi) + math.log(kT))
     )
     expected_kcal = -kT * log_bracket * u.KCAL_PER_KJ
-    assert boresch_correction(**REF).dG_release_kcal == pytest.approx(expected_kcal, abs=1e-9)
+    assert boresch_correction(**REF, T=REF_T).dG_release_kcal == pytest.approx(
+        expected_kcal, abs=1e-9
+    )
 
 
 def test_the_two_signs_are_exact_negatives():
@@ -98,21 +109,21 @@ def test_the_two_signs_are_exact_negatives():
 
 
 def test_volume_ratio_is_dimensionless_and_sane():
-    c = boresch_correction(**REF)
-    # exp(+dG_confine / kT) at 300 K: the ratio IS the correction, exponentiated.
+    c = boresch_correction(**REF, T=REF_T)
+    # exp(+dG_confine / kT) at 298 K: the ratio IS the correction, exponentiated.
     assert c.volume_ratio == pytest.approx(
-        math.exp(c.dG_confine_kcal / u.kT_kcal(300.0)), rel=1e-9
+        math.exp(c.dG_confine_kcal / u.kT_kcal(REF_T)), rel=1e-9
     )
-    assert c.volume_ratio == pytest.approx(7.26e4, rel=1e-2)
+    assert c.volume_ratio == pytest.approx(1.79e5, rel=1e-2)
     assert 1e3 < c.volume_ratio < 1e6  # the documented sane range for real anchors
 
 
 def test_result_records_its_inputs():
     """The result object must be self-describing, so restraints.json is auditable."""
     c = boresch_correction(**REF, T=298.0)
-    assert c.r0_nm == 0.632
-    assert c.theta_A_deg == 61.8
-    assert c.theta_B_deg == 102.7
+    assert c.r0_nm == 0.3948
+    assert c.theta_A_deg == 82.9
+    assert c.theta_B_deg == 66.9
     assert c.temperature_K == 298.0
     assert c.V0_nm3 == STANDARD_VOLUME_NM3
     assert c.force_constants_kj["K_r_kJ_mol_nm2"] == 4184.0
@@ -211,7 +222,7 @@ def test_temperature_dependence():
     assert at_298.dG_release_kcal != at_300.dG_release_kcal
     # The 2 K mismatch between the legacy mdp (ref_t = 298) and the legacy
     # restraints script (T = 300) is worth this much:
-    assert abs(at_298.dG_release_kcal - at_300.dG_release_kcal) == pytest.approx(0.033, abs=0.002)
+    assert abs(at_298.dG_release_kcal - at_300.dG_release_kcal) == pytest.approx(0.036, abs=0.002)
 
 
 def test_temperature_mismatch_is_small_but_not_negligible():
@@ -241,7 +252,7 @@ def test_warns_on_near_collinear_anchors(bad_angle):
         boresch_correction(r0=REF["r0"], thA=90.0, thB=bad_angle)
 
 
-@pytest.mark.parametrize("ok_angle", [10.1, 30.0, 61.8, 90.0, 102.7, 169.0])
+@pytest.mark.parametrize("ok_angle", [10.1, 30.0, 66.9, 82.9, 90.0, 169.0])
 def test_does_not_warn_on_reasonable_anchors(ok_angle):
     import warnings as _w
 
@@ -251,7 +262,7 @@ def test_does_not_warn_on_reasonable_anchors(ok_angle):
 
 
 def test_reference_geometry_is_clean():
-    """The existing LRRK2 anchors pass the geometry check -- stated, not assumed."""
+    """The phenol pilot anchors pass the geometry check -- stated, not assumed."""
     assert check_anchor_geometry(REF["thA"], REF["thB"]) == []
 
 
@@ -331,7 +342,7 @@ def test_custom_margin():
 @pytest.mark.parametrize("bad", [0.0, -0.1])
 def test_nonpositive_r0_rejected(bad):
     with pytest.raises(ValueError, match="r0"):
-        boresch_correction(r0=bad, thA=61.8, thB=102.7)
+        boresch_correction(r0=bad, thA=REF["thA"], thB=REF["thB"])
 
 
 @pytest.mark.parametrize("bad", [0.0, -1.66])
@@ -358,21 +369,21 @@ def test_zero_force_constant_rejected_with_an_explanation():
 
 
 def test_restraints_json_round_trip(tmp_path):
-    c = boresch_correction(**REF)
+    c = boresch_correction(**REF, T=REF_T)
     anchors = {
         "protein": [
-            {"index": 4373, "resname": "LEU", "resid": 1947, "name": "CD1"},
-            {"index": 4366, "resname": "LEU", "resid": 1947, "name": "CB"},
-            {"index": 4364, "resname": "LEU", "resid": 1947, "name": "CA"},
+            {"index": 1564, "resname": "ALA", "resid": 99, "name": "CA"},
+            {"index": 1570, "resname": "ALA", "resid": 99, "name": "C"},
+            {"index": 1572, "resname": "ILE", "resid": 100, "name": "N"},
         ],
         "ligand": [
-            {"index": 5648, "resname": "UNK", "resid": 900, "name": "C7"},
-            {"index": 5649, "resname": "UNK", "resid": 900, "name": "C8"},
-            {"index": 5679, "resname": "UNK", "resid": 900, "name": "N3"},
+            {"index": 2607, "resname": "LIG", "resid": 163, "name": "C5"},
+            {"index": 2608, "resname": "LIG", "resid": 163, "name": "C6"},
+            {"index": 2603, "resname": "LIG", "resid": 163, "name": "C1"},
         ],
     }
     path = write_restraints_json(
-        tmp_path / "LIG1_cation" / "restraints.json",
+        tmp_path / "T4L_LIG1" / "restraints.json",
         c,
         anchors,
         extra={"rmsf_window_ns": 2.0, "selection_criteria": "buried, low-RMSF, non-collinear"},
@@ -381,7 +392,7 @@ def test_restraints_json_round_trip(tmp_path):
 
     back = read_restraints_json(path)
     assert back["correction"]["dG_release_kcal"] == pytest.approx(REF_DG_OFF, abs=5e-4)
-    assert back["anchor_atoms"]["ligand"][0]["name"] == "C7"
+    assert back["anchor_atoms"]["ligand"][0]["name"] == "C5"
     assert back["geometry_warnings"] == []
     assert back["extra"]["rmsf_window_ns"] == 2.0
     # Human-readable labels survive, because indices alone go stale on rebuild.
