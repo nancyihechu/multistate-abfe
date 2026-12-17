@@ -62,12 +62,19 @@ trap on_exit EXIT
 
 JOB=${SLURM_JOB_ID:?must run inside a SLURM job}
 [[ -n ${SLURM_ARRAY_JOB_ID:-} ]] && JOB="${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}"
-GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
+# Do not pipe to head: on a multi-GPU node nvidia-smi can get SIGPIPE (141),
+# which pipefail turns into a setup failure before the first stage starts.
+GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader)
+GPU=${GPU%%$'\n'*}
 HOST=$(hostname -s)
 echo "$(date -Is) leg=${LEG} window=${W} job=${JOB} host=${HOST} gpu=${GPU}"
 
 # End of the allocation, from SLURM, so later stages get only the time left.
-END=$(date -d "$(scontrol show job "${SLURM_JOB_ID}" | grep -oE 'EndTime=[^ ]+' | head -1 | cut -d= -f2)" +%s)
+# Read all of scontrol's output: early exit can SIGPIPE it under pipefail.
+JOB_INFO=$(scontrol show job "${SLURM_JOB_ID}")
+END_RAW=${JOB_INFO#*EndTime=}
+END_RAW=${END_RAW%%[[:space:]]*}
+END=$(date -d "${END_RAW}" +%s)
 
 # Pilot mdp: the production mdp with nsteps replaced and nothing else.
 build_pilot_mdp() {
