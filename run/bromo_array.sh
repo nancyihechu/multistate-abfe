@@ -5,6 +5,12 @@
 # run/submit_production.sh driver.
 #
 # Env: DATA, REPO, MANIFEST, PROD_NSTEPS=2000000, TIMING_TSV.
+#SBATCH --partition=gpu_requeue,gpu
+#SBATCH --gres=gpu:A100:1
+#SBATCH --cpus-per-task=8
+#SBATCH --ntasks=1
+#SBATCH --mem=16G
+#SBATCH --time=04:00:00
 set -euo pipefail
 
 : "${DATA:?}" "${REPO:?}" "${MANIFEST:?}" "${SLURM_ARRAY_TASK_ID:?}"

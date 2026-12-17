@@ -43,12 +43,17 @@ HOST=$(hostname -s)
 GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader)
 GPU=${GPU%%$'\n'*}
 
+latest_file() {
+    ls -1 "$@" 2>/dev/null | sort | tail -1 || true
+}
+
 log_cost() {
-    local stage=$1 rc=$2 t0=$3 wall nsday=NA
+    local stage=$1 rc=$2 t0=$3 wall nsday=NA logfile
+    logfile=$(latest_file "${stage}.log" "${stage}.part"*.log)
     wall=$(( $(date +%s) - t0 ))
-    if (( rc == 0 )) && grep -q '^Performance:' "${stage}.log"; then
-        nsday=$(awk '/^Performance:/ {v=$2} END {print v}' "${stage}.log")
-        wall=$(awk '/^ *Time:/ {v=$3} END {print v}' "${stage}.log")
+    if (( rc == 0 )) && [[ -n $logfile ]] && grep -q '^Performance:' "$logfile"; then
+        nsday=$(awk '/^Performance:/ {v=$2} END {print v}' "$logfile")
+        wall=$(awk '/^ *Time:/ {v=$3} END {print v}' "$logfile")
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "t5ii_flipped_10ns" "00" "$stage" "$JOB" "$HOST" "$GPU" "$nsday" "$wall" "10.0" \
@@ -87,6 +92,15 @@ if (( step < TARGET )); then
     fi
 fi
 
+# mdrun -noappend writes cont.partNNNN.*; rename to cont.* once complete.
+if [[ ! -s cont.xtc ]]; then
+    part_xtc=$(latest_file cont.part*.xtc)
+    [[ -n $part_xtc ]] || { echo "missing cont.xtc"; exit 4; }
+    for ext in xtc edr log gro; do
+        part=$(latest_file "cont.part*.$ext")
+        [[ -n $part && -s $part && ! -e cont.$ext ]] && mv "$part" "cont.$ext"
+    done
+fi
 [[ -s cont.xtc ]] || { echo "missing cont.xtc"; exit 4; }
 if [[ ! -s cont_whole.xtc ]]; then
     printf 'Protein\nSystem\n' | ${GMX} trjconv -s cont.tpr -f cont.xtc \

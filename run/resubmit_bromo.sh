@@ -88,6 +88,7 @@ export MANIFEST
 
 # One array for all legs: %10 caps total concurrent production windows at 10.
 cmd=(sbatch --parsable --partition=gpu_requeue,gpu --gres=gpu:A100:1 --time=04:00:00
+     --cpus-per-task=8 --ntasks=1 --mem=16G
      --job-name="$NAME" --array="0-$(( ${#todo[@]} - 1 ))%10"
      --output="$OUTROOT/logs/slurm_%A_%a.out"
      --export=ALL "$HERE/bromo_array.sh")
