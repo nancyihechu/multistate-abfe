@@ -1,10 +1,10 @@
 r"""Boresch orientational restraints: the analytic standard-state correction.
 
-Refactored from the working script used for the LRRK2 and MU8843 ABFE runs
+Refactored from the working script used for the earlier in-house and MU8843 ABFE runs
 (``restraints.py``, six-coordinate Boresch set, :math:`K_r = 4184` kJ/mol/nm²,
 all angular and dihedral constants 41.84 kJ/mol/rad², :math:`V^\circ = 1.66`
-nm³). ``tests/test_restraints.py`` pins the reference numbers that script
-produced, so this refactor is verifiable rather than merely plausible.
+nm³). ``tests/test_restraints.py`` pins a reference number (the phenol pilot's
+dG_confine), so this refactor is verifiable rather than merely plausible.
 
 What the restraints are for
 --------------------------
@@ -352,13 +352,13 @@ def boresch_correction(
 
     Examples
     --------
-    The reference geometry from the LRRK2 runs:
+    The reference geometry from the phenol pilot (T4L L99A/M102Q, 298 K):
 
-    >>> c = boresch_correction(r0=0.632, thA=61.8, thB=102.7)
+    >>> c = boresch_correction(r0=0.3948, thA=82.9, thB=66.9, T=298.0)
     >>> round(c.dG_release_kcal, 3)
-    -6.673
+    -7.162
     >>> round(c.dG_confine_kcal, 3)
-    6.673
+    7.162
     """
     if r0 <= 0:
         raise ValueError(f"r0 must be positive (nm), got {r0}")
