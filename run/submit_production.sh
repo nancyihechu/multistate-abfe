@@ -47,7 +47,7 @@ module load "${GMX_MODULE}"
 GMX="mpirun --bind-to none -n 1 gmx_mpi"
 NT=${SLURM_CPUS_PER_TASK:-8}
 
-W=$(printf "%02d" "$((10#${SLURM_ARRAY_TASK_ID:?}))")
+W=$(printf "%02d" "$((10#${WINDOW:-${SLURM_ARRAY_TASK_ID:?}}))")
 mkdir -p "${RUNDIR}/lambda.${W}"
 cd "${RUNDIR}/lambda.${W}"
 
