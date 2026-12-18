@@ -1,4 +1,4 @@
-"""Binding free energy and diagnostics for the T4L phenol pilot production run.
+"""Binding free energy and diagnostics for T4L production runs.
 
     envs/multistate-abfe/bin/python -m analysis.pilot_dg
 
@@ -9,6 +9,9 @@ unexpected (missing or short window, wrong lambda state, ΔG_confine mismatch).
 For a complex-only run use --data PATH/06_prod_phenol --reuse-water
 PATH/06_prod_pilot/results.json --restraints PATH/05_restraints_phenol/restraints.json.
 Outputs then go directly under --data, never alongside the reused water file.
+
+For 4 ns runs use --leg-dir PATH/LEG, adding --water-leg PATH/WATER and
+--restraints FILE for a complex. The water leg is analysed separately once.
 
 Two environment notes. In the analysis env jax is installed but cannot import
 (NumPy ABI mismatch), so it is hidden and pymbar uses its NumPy solver. That env
@@ -81,13 +84,15 @@ def check_window(u_nk, leg: str, w: int, states) -> None:
         stop(f"{leg} window {w}: dH/dl columns do not match the YAML schedule: {cols}")
 
 
-def load_leg(leg: str, root: Path) -> list:
+def load_leg(leg: str, root: Path, *, directory=None, duration=PROD_PS) -> list:
     from alchemlyb.parsing.gmx import extract_u_nk
 
     states = schedule(leg)
     out = []
     for w in range(len(states)):
-        d = root / leg / f"lambda.{w:02d}"
+        d = (directory or root / leg) / f"lambda.{w:02d}"
+        if directory and (not (d / "COMPLETE").is_file() or (d / "FAILED").exists()):
+            stop(f"{d} not cleanly complete")
         for f in ("prod.gro", "dhdl.xvg"):
             if not (d / f).is_file():
                 stop(f"{d / f} is missing")
@@ -99,9 +104,12 @@ def load_leg(leg: str, root: Path) -> list:
                 u.index.levels[u.index.names.index(name)].astype("float64"), level=name
             )
         t = times(u)
-        n = round(PROD_PS / FRAME_PS) + 1
+        n = round(duration / FRAME_PS) + 1
         if len(t) != n or not np.allclose(np.diff(t), FRAME_PS, atol=1e-3):
             stop(f"{leg} window {w}: expected {n} frames {FRAME_PS} ps apart, got {len(t)}")
+        if directory and (not np.allclose(t, np.arange(n) * FRAME_PS, atol=1e-3, rtol=0)
+                          or not np.isfinite(u.to_numpy()).all()):
+            stop(f"{d} invalid times or nonfinite reduced potentials")
         check_window(u, leg, w, states)
         out.append(u)
     return out
@@ -128,7 +136,7 @@ def endpoint(est, kT: float) -> tuple[float, float]:
     return float(est.delta_f_.iloc[0, -1]) * kT, float(est.d_delta_f_.iloc[0, -1]) * kT
 
 
-def sample_diagnostics(leg, prod, kept, figdir):
+def sample_diagnostics(leg, prod, kept, figdir, label=None):
     import matplotlib.pyplot as plt
     from alchemlyb.preprocessing.subsampling import u_nk2series
     from pymbar.timeseries import statistical_inefficiency
@@ -144,6 +152,7 @@ def sample_diagnostics(leg, prod, kept, figdir):
             "window": w, "bonded": bonded, "coul": coul, "vdw": vdw, "g": g,
             "tau_ps": (g - 1) * FRAME_PS / 2, "kept": len(sub), "below_100": len(sub) < 100,
         })
+    leg = label or leg
     with (figdir.parent / f"samples_{leg}.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=rows[0])
         writer.writeheader()
@@ -178,7 +187,7 @@ def convergence(kept, kT, full):
     return curves
 
 
-def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
+def analyse_leg(leg: str, raw: list, figdir: Path, *, label=None) -> dict:
     alchemlyb, _ = _import_estimators()
     import matplotlib
 
@@ -191,7 +200,8 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
     kT = kT_kcal(T_K)
     prod = [d[times(d) - times(d).min() >= BURN_PS - 1e-6] for d in raw]
     kept = decorrelate(prod)
-    diagnostics = sample_diagnostics(leg, prod, kept, figdir)
+    diagnostics = sample_diagnostics(leg, prod, kept, figdir, label)
+    leg = label or leg
     mbar = fit(kept)
     bar = BAR().fit(alchemlyb.concat(kept))
     g_mbar, s_mbar = endpoint(mbar, kT)
@@ -232,7 +242,8 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
 
     # Half split of the kept production, each half decorrelated on its own.
     first, second = [], []
-    for d in prod:
+    # Named 4 ns runs require two full, independently decorrelated 2 ns blocks.
+    for d in (raw if label else prod):
         t = times(d)
         mid = (t.min() + t.max()) / 2
         first.append(d[t < mid])
@@ -243,24 +254,38 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
     adjacent_shift = np.diag(m2.delta_f_.to_numpy() - m1.delta_f_.to_numpy(), k=1) * kT
     diff, sd = g2 - g1, math.hypot(s1, s2)
 
-    # Supplementary: same data with equal sample counts (every 10th frame, no
-    # decorrelation). MBAR overlap elements scale with N_j, so very unequal
-    # decorrelated counts can fake poor overlap. Point estimates only.
-    eq = [d.iloc[:18000:10] for d in prod]
+    # MBAR overlaps scale with N_j. For named production legs spread the
+    # minimum kept count evenly over each decorrelated time series. Preserve
+    # the pilot's original every-tenth-frame diagnostic for old invocations.
+    if label:
+        n_eq = min(map(len, kept))
+        eq = [d.iloc[np.linspace(0, len(d) - 1, n_eq, dtype=int)] for d in kept]
+    else:
+        eq = [d.iloc[:18000:10] for d in prod]
     e_all = fit(eq)
     e_ov = np.asarray(e_all.overlap_matrix)
     e_nb = [float(min(e_ov[i, i + 1], e_ov[i + 1, i])) for i in range(len(e_ov) - 1)]
-    e1 = endpoint(fit([d.iloc[:900] for d in eq]), kT)[0]
-    e2 = endpoint(fit([d.iloc[900:] for d in eq]), kT)[0]
     equal_n = {
-        "samples_per_window": 1800,
+        "samples_per_window": len(eq[0]),
         "mbar_dG_kcal": endpoint(e_all, kT)[0],
         "overlap_neighbour": e_nb,
         "overlap_min": min(e_nb),
         "overlap_min_pair": [int(np.argmin(e_nb)), int(np.argmin(e_nb)) + 1],
         "pairs_below_0.03": [[i, i + 1] for i, v in enumerate(e_nb) if v < OVERLAP_MIN],
-        "half_split_kcal": [e1, e2],
     }
+    if label:
+        equal_n["matrix"] = e_ov.tolist()
+        fig, ax = plt.subplots(figsize=(8, 7))
+        fig.colorbar(ax.imshow(e_ov, vmin=0, cmap="viridis"), ax=ax, label="overlap")
+        ax.set(xlabel="window", ylabel="window", title=f"{leg}: {n_eq} kept samples each")
+        fig.tight_layout()
+        fig.savefig(figdir / f"overlap_equal_{leg}.png", dpi=150)
+        plt.close(fig)
+    else:
+        equal_n["half_split_kcal"] = [
+            endpoint(fit([d.iloc[part] for d in eq]), kT)[0]
+            for part in (slice(None, 900), slice(900, None))
+        ]
 
     return {
         "equal_n_check": equal_n,
@@ -279,13 +304,15 @@ def analyse_leg(leg: str, raw: list, figdir: Path) -> dict:
             "pairs_below_0.03": [[i, i + 1] for i, v in enumerate(neigh) if v < OVERLAP_MIN],
         },
         "forward_reverse": {**c, "diff_at_half_kcal": fr_diff, "sigma_at_half_kcal": fr_sigma,
-                            "agree_within_2sigma": abs(fr_diff) <= 2 * fr_sigma},
+                            "agree_within_2sigma": abs(fr_diff) <= 2 * fr_sigma,
+                            "flag_at_full": abs(c["Forward"][-1] - c["Backward"][-1]) >
+                            2 * math.hypot(c["Forward_Error"][-1], c["Backward_Error"][-1])},
         "half_split": {
             "first_kcal": g1, "first_sigma_kcal": s1,
             "second_kcal": g2, "second_sigma_kcal": s2,
             "diff_kcal": diff, "sigma_diff_kcal": sd,
             "adjacent_shift_kcal": adjacent_shift.tolist(),
-            "flag": abs(diff) > 2 * sd or abs(diff) > 0.5,
+            "flag": abs(diff) > 2 * sd or (not label and abs(diff) > 0.5),
         },
     }
 
@@ -433,9 +460,33 @@ def main() -> None:
     ap.add_argument("--data", type=Path, default=DATA)
     ap.add_argument("--reuse-water", type=Path, help="pilot results.json; --data is the new production folder")
     ap.add_argument("--restraints", type=Path, help="complex restraints.json with adjacent Boresch itp")
+    ap.add_argument("--leg-dir", type=Path, help="analyse one named 4 ns production leg")
+    ap.add_argument("--water-leg", type=Path, help="matching water directory for a named complex")
     ap.add_argument("--mda-python", default=MDA_PYTHON)
     ap.add_argument("--cavity-worker", action="store_true")
     args = ap.parse_args()
+    if args.leg_dir:
+        directory = args.leg_dir.resolve()
+        label, root = directory.name, directory.parent
+        if args.reuse_water or args.cavity_worker or bool(args.water_leg) != bool(args.restraints):
+            ap.error("named complex requires --water-leg and --restraints; water takes neither")
+        leg = "complex" if args.water_leg else "ligand"
+        record = {"name": label, "temperature_K": T_K, "burn_in_ps": BURN_PS, "duration_ps": 4000}
+        if args.water_leg:
+            water = args.water_leg.resolve()
+            if water.parent != root or not water.is_dir() or water == directory:
+                ap.error("expected a separate water leg under the same production root")
+            record["water_leg"] = water.name
+            record["boresch"] = confine(root, args.restraints.resolve())
+            record["restraint_sanity"] = restraint_sanity()
+        figdir = root / "figures"
+        figdir.mkdir(exist_ok=True)
+        _import_estimators()
+        raw = load_leg(leg, root, directory=directory, duration=4000)
+        record.update(analyse_leg(leg, raw, figdir, label=label))
+        (root / f"results_{label}.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
+        print(label, record["mbar"], record["bar"])
+        return
     if bool(args.reuse_water) != bool(args.restraints):
         ap.error("supply --reuse-water and --restraints together")
     complex_only = args.reuse_water is not None
