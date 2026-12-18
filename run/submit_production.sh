@@ -51,6 +51,13 @@ W=$(printf "%02d" "$((10#${WINDOW:-${SLURM_ARRAY_TASK_ID:?}}))")
 mkdir -p "${RUNDIR}/lambda.${W}"
 cd "${RUNDIR}/lambda.${W}"
 
+# A window finished in an interactive allocation may still have a queued
+# fallback task if that allocation ended before the task could be retired.
+if [[ -n ${TIMING_TSV:-} && -f COMPLETE && ! -e FAILED ]]; then
+    echo "$LEG window $W already complete"
+    exit 0
+fi
+
 STAGE=setup
 on_exit() {
     local rc=$?
@@ -75,6 +82,9 @@ JOB_INFO=$(scontrol show job "${SLURM_JOB_ID}")
 END_RAW=${JOB_INFO#*EndTime=}
 END_RAW=${END_RAW%%[[:space:]]*}
 END=$(date -d "${END_RAW}" +%s)
+if [[ -n ${WINDOW_DEADLINE:-} ]] && (( WINDOW_DEADLINE < END )); then
+    END=$WINDOW_DEADLINE
+fi
 
 # Pilot mdp: the production mdp with nsteps replaced and nothing else.
 build_pilot_mdp() {
