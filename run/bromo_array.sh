@@ -1,6 +1,6 @@
 #!/bin/bash
 # SLURM array task for M102H 4-bromoimidazole production: maps the global array
-# index (0..N-1, one cap of %10 across all five legs) to a (leg, window) line in
+# index (0..N-1, one cap across all five legs) to a (leg, window) line in
 # the manifest written by run/resubmit_bromo.sh, then execs the shared
 # run/submit_production.sh driver.
 #

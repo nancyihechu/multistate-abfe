@@ -1,6 +1,6 @@
 #!/bin/bash
 # Submit unfinished M102H 4-bromoimidazole production windows as ONE SLURM array
-# with a %10 cap across all five legs combined.
+# with a shared BROMO_MAX_JOBS cap across all five legs combined.
 #
 #   DATA=/.../abfe-m102h bash run/resubmit_bromo.sh [--dry-run] [--first|--rest]
 #
@@ -55,10 +55,13 @@ fi
 todo=() failed=()
 if [[ $batch == first ]]; then
     legs=(T4_complex)
-    range_end="first10"
+    cap=10
+    gpu_args=(--gres=gpu:A100:1)
 else
     legs=("${BROMO_ALL_LEGS[@]}")
-    range_end="all"
+    cap=$BROMO_MAX_JOBS
+    # Match the lab's mixed-GPU run; avoid nodes offering MIG slices.
+    gpu_args=(--account=dkhf3-lab --gres=gpu:1 '--exclude=g[003,008]')
 fi
 for leg in "${legs[@]}"; do
     bromo_leg_vars "$leg"
@@ -86,10 +89,9 @@ for item in "${todo[@]}"; do
 done
 export MANIFEST
 
-# One array for all legs: %10 caps total concurrent production windows at 10.
-cmd=(sbatch --parsable --partition=gpu_requeue,gpu --gres=gpu:A100:1 --time=04:00:00
+cmd=(sbatch --parsable --partition=gpu_requeue,gpu "${gpu_args[@]}" --time=04:00:00
      --cpus-per-task=8 --ntasks=1 --mem=16G
-     --job-name="$NAME" --array="0-$(( ${#todo[@]} - 1 ))%10"
+     --job-name="$NAME" --array="0-$(( ${#todo[@]} - 1 ))%$cap"
      --output="$OUTROOT/logs/slurm_%A_%a.out"
      --export=ALL "$HERE/bromo_array.sh")
 if (( DRY )); then
@@ -98,5 +100,5 @@ if (( DRY )); then
     exit 0
 fi
 
-echo "bromo: submitting ${#todo[@]} windows ($batch) as one array %10"
+echo "bromo: submitting ${#todo[@]} windows ($batch) as one array %$cap"
 "${cmd[@]}"

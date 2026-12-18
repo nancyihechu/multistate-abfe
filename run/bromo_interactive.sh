@@ -15,12 +15,31 @@ export TIMING_TSV="$OUTROOT/timing.tsv" PROD_NSTEPS=2000000
 job=${SLURM_JOB_ID:?must run inside an interactive SLURM allocation}
 end=$(date -d "$(squeue -h -j "$job" -o %e)" +%s)
 exec 8>"$OUTROOT/interactive.lock"
-flock -n 8 || exit 1
+flock -w "${BROMO_LOCK_WAIT:-0}" 8 || exit 1
 
 info=$(scontrol show job -o "$array")
 [[ $info == *" JobName=abfe_m102h_bromo "* && $info == *" UserId=$USER("* ]]
-scontrol update JobId="$array" ArrayTaskThrottle=9
-trap 'scontrol update JobId="$array" ArrayTaskThrottle=10 || true' EXIT
+slots=$((BROMO_MAX_JOBS - 1))
+set_slots() {
+    # SLURM can return nonzero for completed elements even after updating
+    # the live array. Verify the controller's effective throttle.
+    local state
+    scontrol update JobId="$array" ArrayTaskThrottle="$1" || true
+    state=$(scontrol show job -o "$array") || return 1
+    [[ $state == *" ArrayTaskThrottle=$1 "* ]]
+}
+restore_slots() {
+    local state
+    state=$(scontrol show job -o "$array") || return 0
+    # Preserve any later manual change to the live throttle.
+    if [[ $state == *" ArrayTaskThrottle=$slots "* ]]; then
+        set_slots "$BROMO_MAX_JOBS"
+    fi
+}
+trap restore_slots EXIT
+set_slots "$slots"
+running=$(squeue -r -h -j "$array" -t RUNNING,CONFIGURING -o %i | wc -l)
+(( running <= slots )) || exit 1
 
 i=-1
 while read -r leg w; do
@@ -31,7 +50,8 @@ while read -r leg w; do
     [[ ! -e $d/COMPLETE && ! -e $d/FAILED ]] || continue
     task=${array}_$i
     info=$(scontrol show job -o "$task") || continue
-    [[ $info == *" JobState=PENDING "* && $info == *" ArrayTaskThrottle=9 "* ]] || continue
+    [[ $info == *" ArrayTaskThrottle=$slots "* ]] || break
+    [[ $info == *" JobState=PENDING "* ]] || continue
     [[ $info == *" StdOut=$OUTROOT/logs/slurm_$task.out "* ]] || exit 1
     gpu_pids=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)
     [[ -z $gpu_pids ]] || break

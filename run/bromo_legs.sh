@@ -2,6 +2,12 @@
 # Source this file, then call: bromo_leg_vars <leg>
 # Requires DATA and OUTROOT (defaults to $DATA/07_prod_bromo).
 BROMO_ALL_LEGS=(T4_complex T5i_complex T5ii_complex T4_water T5_water)
+# Total concurrent production windows, including any interactive worker.
+BROMO_MAX_JOBS=${BROMO_MAX_JOBS:-20}
+[[ $BROMO_MAX_JOBS =~ ^[1-9][0-9]*$ && $BROMO_MAX_JOBS -ge 2 ]] || {
+    echo "BROMO_MAX_JOBS must be an integer >= 2" >&2
+    return 2
+}
 
 bromo_leg_vars() {
     LEG=$1

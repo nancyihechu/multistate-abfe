@@ -2,7 +2,7 @@
 # CPU follow-up for M102H 4-bromoimidazole production: submit this with
 # --dependency=afterok:<first T4_complex 0-9 array job id> from the repo root.
 # Runs the 140 A100-hour cost gate, and only on PASS submits all remaining
-# windows of the five legs as one %10 array.
+# windows of the five legs as one capped array.
 #SBATCH --partition=general
 #SBATCH --time=00:10:00
 #SBATCH --mem=1G
