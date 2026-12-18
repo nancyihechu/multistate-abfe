@@ -11,6 +11,8 @@
 #SBATCH --ntasks=1
 #SBATCH --mem=16G
 #SBATCH --time=04:00:00
+#SBATCH --requeue
+#SBATCH --open-mode=append
 set -euo pipefail
 
 : "${DATA:?}" "${REPO:?}" "${MANIFEST:?}" "${SLURM_ARRAY_TASK_ID:?}"

@@ -14,7 +14,11 @@ export DATA OUTROOT=${OUTROOT:-$DATA/07_prod_bromo}
 export PYTHON=${PYTHON:-python3}
 cd "$REPO"
 mkdir -p "$OUTROOT"
-if ! "$PYTHON" run/bromo_cost_gate.py "$DATA" > "$OUTROOT/cost_gate.log" 2>&1; then
+gate_args=("$DATA")
+if [[ -n ${RESTART_ACCOUNTING:-} ]]; then
+    gate_args+=(--restart-accounting "$RESTART_ACCOUNTING")
+fi
+if ! "$PYTHON" run/bromo_cost_gate.py "${gate_args[@]}" > "$OUTROOT/cost_gate.log" 2>&1; then
     cat "$OUTROOT/cost_gate.log"
     exit 1
 fi
