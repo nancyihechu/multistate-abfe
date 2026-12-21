@@ -1,0 +1,32 @@
+import psi4
+psi4.set_memory('6 GB')
+psi4.set_num_threads(4)
+psi4.core.set_output_file('sp_opt.out', False)
+mol = psi4.geometry("""
+0 1
+Br           2.08762405056921        7.34198434884983        1.02175842159209
+C            3.41304461114460        8.67861295654489        0.99804845062626
+C            3.56469238550852        9.81354629787129        1.74448680988489
+N            4.69212325066703       10.45425703752566        1.34719572559098
+C            5.20876031522876        9.73028516435165        0.39016716395987
+N            4.46898826639468        8.62873309284476        0.13023402588568
+H            2.94046277973135       10.19464581050159        2.52552182254475
+H            6.11037463754795        9.97336368915953       -0.13247043174964
+H            4.64792970320790        7.91057160235078       -0.55594198833488
+""")
+psi4.set_options({'basis': 'def2-tzvp', 'pcm': True, 'pcm_scf_type': 'total', 'scf_type': 'df', 'pcm__input': """
+Units = Angstrom
+Medium {
+SolverType = IEFPCM
+Solvent = Water
+}
+Cavity {
+RadiiSet = UFF
+Type = GePol
+Scaling = False
+Area = 0.3
+Mode = Implicit
+}
+"""})
+e = psi4.energy('wB97X-D')
+print("FINAL ENERGY", e)
