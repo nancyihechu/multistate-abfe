@@ -15,7 +15,8 @@ It repeats exactly the preprocessing of ``analysis.pilot_dg.analyse_leg`` (200 p
 
 It STOPS without writing if its final-window dG differs from the leg value stored in the
 production ``results.json`` by more than 0.005 kcal/mol, or if its overlap matrix differs from
-the stored one, so the exported curve is guaranteed to be the one behind the reported number.
+the stored one (the pilot's older results.json keeps only neighbour overlaps; those are
+compared instead), so the exported curve is the one behind the reported number.
 """
 
 from __future__ import annotations
@@ -31,6 +32,25 @@ from analysis.units import kT_kcal
 
 OUT = Path(__file__).resolve().parents[1] / "results" / "per_window"
 TOL_KCAL = 0.005
+
+
+def check_overlap(stem: str, ov: np.ndarray, stored: dict) -> None:
+    """Compare the refitted overlap with what the production run stored.
+
+    Newer results files keep the full matrix. The pilot's results.json (written by an older
+    pilot_dg) keeps only the neighbour overlaps, min(O[i, i+1], O[i+1, i]); compare those.
+    """
+    if "matrix" in stored:
+        ref = np.asarray(stored["matrix"], dtype=float)
+        if ref.shape != ov.shape or not np.allclose(ref, ov, atol=1e-4):
+            P.stop(f"{stem}: overlap matrix differs from the stored one")
+        return
+    if "neighbour" not in stored:
+        P.stop(f"{stem}: stored results hold neither an overlap matrix nor neighbour overlaps")
+    ref = np.asarray(stored["neighbour"], dtype=float)
+    got = np.array([min(ov[i, i + 1], ov[i + 1, i]) for i in range(len(ov) - 1)])
+    if ref.shape != got.shape or not np.allclose(ref, got, atol=1e-4):
+        P.stop(f"{stem}: neighbour overlaps differ from the stored ones")
 
 
 def export(
@@ -51,9 +71,7 @@ def export(
     ref = stored["mbar"]["dG_kcal"]
     if abs(dg[-1] - ref) > TOL_KCAL:
         P.stop(f"{stem}: endpoint {dg[-1]:.4f} differs from stored {ref:.4f} kcal/mol")
-    ref_ov = np.asarray(stored["overlap"]["matrix"], dtype=float)
-    if ref_ov.shape != ov.shape or not np.allclose(ref_ov, ov, atol=1e-4):
-        P.stop(f"{stem}: overlap matrix differs from the stored one")
+    check_overlap(stem, ov, stored["overlap"])
 
     outdir.mkdir(parents=True, exist_ok=True)
     states = P.schedule(leg_type)

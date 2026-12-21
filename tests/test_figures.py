@@ -103,3 +103,18 @@ def test_exporter_writes_what_figures_read(tmp_path, monkeypatch):
     stored["mbar"]["dG_kcal"] = end + 0.1
     with pytest.raises(SystemExit):
         E.export(tmp_path / "ligand", "x", "ligand", 2000, stored, outdir=tmp_path)
+
+
+def test_exporter_accepts_pilot_style_neighbour_overlaps(tmp_path, monkeypatch):
+    """The pilot results.json stores only neighbour overlaps, not the full matrix."""
+    from analysis import export_per_window as E
+
+    n = 5
+    ov = np.eye(n) * 0.6 + np.eye(n, k=1) * 0.2 + np.eye(n, k=-1) * 0.2
+    ov /= ov.sum(axis=1, keepdims=True)
+    neigh = [min(ov[i, i + 1], ov[i + 1, i]) for i in range(n - 1)]
+    E.check_overlap("x", ov, {"neighbour": neigh})  # passes
+    with pytest.raises(SystemExit, match="neighbour overlaps differ"):
+        E.check_overlap("x", ov, {"neighbour": [v + 0.01 for v in neigh]})
+    with pytest.raises(SystemExit, match="neither"):
+        E.check_overlap("x", ov, {})

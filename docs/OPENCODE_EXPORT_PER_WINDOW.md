@@ -17,6 +17,8 @@ Rules:
   stops, do NOT loosen the tolerance or patch numbers: report the leg, both values and the
   environment (alchemlyb, pymbar versions) and stop.
 - Never type, estimate or interpolate a number into a CSV.
+- The pilot's `results.json` predates full overlap matrices; for the two pilot legs the exporter
+  compares the stored neighbour overlaps instead. That is expected, not a loosened check.
 
 Legs (find the real folders first; the names below are what the run reports use, under the lab
 data root that `ABFE_PILOT_DATA` points to and the M102H production root):
