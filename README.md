@@ -1,6 +1,6 @@
 # multistate-abfe
 
-[![CI](https://img.shields.io/badge/CI-not%20yet%20wired-lightgrey)](.github/workflows)
+![CI](https://img.shields.io/badge/CI-not%20yet%20wired-lightgrey)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **When a ligand exists in several protonation or tautomeric states, the absolute binding free energy
@@ -85,11 +85,14 @@ What the numbers say:
 - **Symmetry correction not yet applied to phenol.** Phenol's ring flip was never seen in the runs,
   so −RT ln 2 = −0.41 kcal/mol likely applies (pilot → −4.27, His pocket → −4.94). Not yet decided.
 
-Run reports with convergence checks (on branch `claude/project-thread-rgefsy`, not yet on `main`):
-[pilot](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/PILOT_PRODUCTION_REPORT.md),
-[M102H setup](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/M102H_SETUP_REPORT.md),
-[M102H phenol](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/M102H_PHENOL_PRODUCTION_REPORT.md),
-[M102H 4-bromoimidazole](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/M102H_BROMO_PRODUCTION_REPORT.md).
+Run reports with convergence checks (copied verbatim from the cluster runs; the scripts they
+mention under `run/` and `analysis/` are not on `main` yet):
+[pilot setup](docs/PILOT_SETUP_REPORT.md),
+[pilot production](docs/PILOT_PRODUCTION_REPORT.md),
+[M102H setup](docs/M102H_SETUP_REPORT.md),
+[M102H phenol](docs/M102H_PHENOL_PRODUCTION_REPORT.md),
+[4-bromoimidazole preflight](docs/M102H_BROMO_STEP0_PREFLIGHT.md),
+[4-bromoimidazole production](docs/M102H_BROMO_PRODUCTION_REPORT.md).
 
 ### Open issues (what is *not* done)
 
