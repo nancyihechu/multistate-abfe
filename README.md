@@ -8,9 +8,9 @@ you measure is not the ABFE of whichever state you guessed — it is a Boltzmann
 over states. This repo computes the per-state ABFEs, combines them properly, propagates the error,
 and shows how much the answer moves.**
 
-> **Status: step 1 of 5.** The core math (`analysis/multistate.py`), its test suite and the full
-> derivation (`docs/THEORY.md`) are done and green. Figures, restraint refactor, simulation setup and
-> real numbers are not in yet; everything below marked *(pending)* is a placeholder, and no figure
+> **Status: step 2 of 5.** The core math (`analysis/multistate.py`), the Boresch correction
+> (`analysis/restraints.py`), their tests and the full derivation (`docs/THEORY.md`) are done and
+> green. Figures, simulation setup and real numbers are not in yet; everything below marked *(pending)* is a placeholder, and no figure
 > file exists until `make figures` lands. Nothing in this README asserts a result that has been
 > computed. See [Build order](#build-order).
 
@@ -65,11 +65,12 @@ expected wall time per window on one GPU.)*
 
 ## Build order
 
-1. **`analysis/multistate.py` + `tests/test_multistate.py` + `docs/THEORY.md`** — done, 72 tests
-   green, driven by synthetic per-state ΔGs so the formalism is demonstrable before a nanosecond of
+1. **`analysis/multistate.py` + `tests/test_multistate.py` + `docs/THEORY.md`** — done, driven by synthetic per-state ΔGs so the formalism is demonstrable before a nanosecond of
    MD runs.
-2. `analysis/restraints.py` + test — Boresch standard-state correction, refactored from the existing
-   working script, pinned to its reference numbers.
+2. **`analysis/restraints.py` + `tests/test_restraints.py`** — done. Boresch standard-state
+   correction, refactored from the existing working script, pinned to its reference numbers (at
+   300 K; the default is now the 298 K production temperature). Whole suite: 122 tests + 2 doctests
+   green (`make test`).
 3. Figures and the walkthrough notebook, driven by the synthetic data.
 4. `setup/` and `run/` for T4 lysozyme L99A/M102Q (development and CI system), then BACE-1.
 5. Real numbers replace the synthetic ones; the synthetic path stays as a test fixture.
@@ -97,14 +98,34 @@ Read this section before the figures, not after.
   basins. Time-based convergence analysis (forward/reverse, block errors) is a weaker substitute: it
   can detect drift within one trajectory but cannot detect a basin that trajectory never entered.
   Treat the error bars as lower bounds.
-- **No net-charge-changing transformations, and no finite-size charge correction implemented.**
-  Decoupling a charged ligand under PME in a periodic box leaves artifacts (the neutralising
-  background, the self-interaction of the ligand with its own images, and the discrete-solvent term)
-  that scale as $q^2/L$ and can reach a kcal/mol or more. Rocklin-type corrections exist and are not
-  implemented here, so v1 only treats state pairs that share a net charge. This genuinely restricts
-  the chemistry: a neutral/cationic amine pair is exactly the kind of case that *does* change net
-  charge, so where such a pair is needed, this repo handles it by comparing states of equal charge
-  and flagging the rest as future work. This is the most significant scope restriction in the repo.
+- **Charged ligand states need a finite-size electrostatics correction, and none is implemented
+  yet.** An earlier version of this README said that restricting to state pairs with the same net
+  charge avoids the problem. That is wrong for ABFE. In double decoupling, *every* state is
+  decoupled on its own, so decoupling any charged state (e.g. the +1 amine) changes the net charge
+  of the simulation box in both the water and the complex leg, whatever charge the other states
+  carry. Under PME this leaves artifacts (the neutralising background, the interaction of the
+  ligand with its own periodic images, and a discrete-solvent term) that depend on box size and on
+  the protein's charge. For a +1 ligand, Rocklin et al. found raw charging free
+  energies off by up to 17.1 kJ/mol (about 4 kcal/mol), depending on protein charge and box size. The two legs do not cancel each other, because the
+  protein changes the electrostatic environment of the complex leg. Two accepted fixes:
+  1. **Post-hoc correction (Rocklin et al.)**: add an analytical or numerical
+     Poisson-Boltzmann-based correction to each leg. Öhlknecht et al. give practical guidelines and
+     show the correction can be estimated from a small sample of frames.
+  2. **Co-alchemical ion**: decouple a counter-ion of opposite charge together with the ligand, kept
+     far from it (and from the protein), so the box stays neutral at every λ. Chen et al. validated
+     this and the post-hoc route for charge-changing RBFE; the same idea applies to each ABFE leg.
+
+  Until one of these is in place, ΔG values for charged states carry an uncorrected artifact and
+  must not be combined with, or compared against, neutral states. Neutral states are unaffected. This is the most significant
+  scope restriction in the repo.
+
+  References:
+  Rocklin, Mobley, Dill, Hünenberger, *J. Chem. Phys.* **139**, 184103 (2013),
+  [doi:10.1063/1.4826261](https://doi.org/10.1063/1.4826261);
+  Chen *et al.*, *J. Chem. Theory Comput.* **14**, 6346 (2018),
+  [doi:10.1021/acs.jctc.8b00825](https://doi.org/10.1021/acs.jctc.8b00825);
+  Öhlknecht *et al.*, *J. Comput. Chem.* **41**, 986 (2020),
+  [doi:10.1002/jcc.26143](https://doi.org/10.1002/jcc.26143).
 - **pKa and tautomer solution offsets are inputs with their own uncertainty, and a wrong pKa moves
   the answer.** Sources are recorded in `config/states.yaml` and the uncertainty is propagated, but
   propagating an uncertainty is not the same as being right: a predicted pKa with ±1 unit of error is
