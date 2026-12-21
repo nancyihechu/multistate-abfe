@@ -26,6 +26,10 @@ figures: $(FIGDIR)  ## Regenerate every figure whose data is bundled (seconds; p
 $(FIGDIR):
 	mkdir -p $(FIGDIR)
 
+.PHONY: movie
+movie: $(FIGDIR)  ## Render the hand-drawn tautomer-switch animation (MP4 + GIF, ~1 min on 4 CPUs, needs ffmpeg)
+	$(PYTHON) -m analysis.animate_tautomer_switch --outdir $(FIGDIR) --gif
+
 .PHONY: notebook
 notebook:  ## Execute the walkthrough notebook end to end (also a test of the public API)
 	$(PYTHON) -m nbconvert --to notebook --execute --inplace \
