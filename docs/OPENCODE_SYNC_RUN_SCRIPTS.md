@@ -34,7 +34,7 @@ find what is **still missing or different** on the cluster, and add that. The re
    usernames, the SLURM `--account`, node names in `--exclude`. Replace with an environment
    variable (`DATA`, `OUTROOT`, `SLURM_ACCOUNT`, `SLURM_EXCLUDE`) as `run/resubmit_bromo.sh`
    already does. Then run
-   `git grep -nIiE 'pixstor|/home/|dkhf3|--account=' -- run setup analysis config` and
+   `git grep -nIiE 'pixstor|/home/|/users/|--account=' -- run setup analysis config` and
    make sure it returns nothing.
 6. Do **not** modify any file that exists on `main`. Run `python -m pytest -q`; all tests
    must still pass (140 at the time of writing).
