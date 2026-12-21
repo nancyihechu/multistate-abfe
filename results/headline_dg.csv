@@ -1,0 +1,8 @@
+# Calculated vs experimental binding free energies, kcal/mol, simulations at 298 K.
+# Every dg_calc value is copied from the run report named in the `report` column (one replicate, MBAR).
+# No symmetry correction applied (phenol -RT ln 2 = -0.41 is undecided; see README).
+# exp_temperature_K differs from 298 for the pilot: Boyce et al. 2009 measured at 283 K.
+key,label,pocket,dg_calc_kcal,mbar_sigma_kcal,dg_exp_kcal,exp_temperature_K,exp_source,report
+pilot_phenol,phenol,L99A/M102Q (Gln102),-3.86,0.06,-5.24,283,Boyce et al. J Mol Biol 2009,docs/PILOT_PRODUCTION_REPORT.md
+his_phenol,phenol,L99A/M102H (His102 = HIE),-4.529,0.055,-5.44,298,Merski & Shoichet J Med Chem 2013,docs/M102H_PHENOL_PRODUCTION_REPORT.md
+bromoimidazole,4-bromoimidazole (tautomers combined),L99A/M102H (His102 = HIE),-6.716,0.037,-4.78,298,Merski & Shoichet J Med Chem 2013,docs/M102H_BROMO_PRODUCTION_REPORT.md
