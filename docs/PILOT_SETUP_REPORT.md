@@ -14,7 +14,7 @@ Simulation data: `abfe-pilot/` on cluster project storage (outside the repo).
 
 ## 0. Repo state and `make test`
 
-`git status` on entry: **clean**, on `main`. PR #2 (`claude/project-thread-l39g73`,
+`git status` on entry: **clean**, on `main`. PR #2 (head commit `e0a657f`,
 "Draft simulation protocol, pilot guide and state/lambda configs") was **open, not
 merged**, so per instructions that branch was used as the base. Branched to
 `pilot/t4l-setup` at `e0a657f`.

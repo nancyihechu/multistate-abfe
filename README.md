@@ -1,11 +1,15 @@
 # multistate-abfe
 
+![Animated summary: 4-bromoimidazole tautomers in T4 lysozyme L99A/M102H and the combined binding free energy](docs/img/t4l_tautomer_summary.gif)
+
+*The project so far: the two NH tautomers of 4-bromoimidazole next to His102 in T4 lysozyme L99A/M102H, each simulated separately (ΔG_bind −6.74 and −3.83 kcal/mol; they do not interconvert in the simulations), combined using their populations in water (97 : 3) into −6.72 kcal/mol, which overbinds the ITC value of −4.78 by 1.94 kcal/mol.*
+
 ![CI](https://img.shields.io/badge/CI-not%20yet%20wired-lightgrey)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**When a ligand exists in several protonation or tautomeric states, the absolute binding free energy
-you measure is not the ABFE of whichever state you guessed — it is a Boltzmann-weighted combination
-over states. This repo computes the per-state ABFEs, combines them properly, propagates the error,
+**When a ligand exists in several protonation or tautomeric states, the true binding free energy is
+a Boltzmann-weighted combination over states, not the value for whichever single state you chose to
+simulate. This repo computes the per-state ABFEs, combines them properly, propagates the error,
 and shows how much the answer moves.**
 
 > **Status (2026-12-21): first real results are in.** The core math (`analysis/multistate.py`),
@@ -162,10 +166,12 @@ reported value within 0.005 kcal/mol and its overlaps match the stored ones.
 
 ## Reproduce the simulations
 
-*(pending.)* Setup and production were run on the Hellbender cluster (SLURM, A100, GROMACS
-2022.5) from the prompts and scripts on the `setup/t4l-m102h` and `claude/project-thread-rgefsy`
-branches. Force field: ff14SB / TIP3P protein and water, GAFF2 / AM1-BCC ligands. These have not
-been cleaned up and merged into `setup/` and `run/` on `main` yet.
+Setup and production were run on the Hellbender cluster (SLURM, A100, GROMACS 2022.5) with the
+scripts in [`setup/`](setup/README.md) (system building, numbered in run order) and
+[`run/`](run/README.md) (job scripts and checks, with a table of which script produced which
+report). Force field: ff14SB / TIP3P protein and water, GAFF2 / AM1-BCC ligands. Environments are
+in `setup/ENVIRONMENT.md`. Trajectories and other raw data stay on the cluster, so the scripts take
+their data paths and SLURM account from environment variables.
 
 ## Build order
 
@@ -175,13 +181,13 @@ been cleaned up and merged into `setup/` and `run/` on `main` yet.
    correction, refactored from the existing working script, pinned to its reference numbers (at
    300 K; the default is now the 298 K production temperature). Whole suite: 122 tests + 2 doctests
    green (`make test`).
-3. **Simulations, first round** — done (one replicate each, scripts not yet on `main`): phenol
+3. **Simulations, first round** — done (one replicate each; scripts in `setup/` and `run/`): phenol
    pilot in T4L L99A/M102Q; switch to T4L L99A/M102H; phenol and 4-bromoimidazole (two tautomers,
    three poses) in the His pocket with His102 = HIE. See [Results](#results).
 4. **Next science step** — protein-side multistate: empty-pocket hydration MD plus an HIE ↔ HID
    alchemical leg (apo and bound). Then replicates.
-5. Figures, walkthrough notebook, and `setup/` + `run/` merged onto `main`; the synthetic path stays
-   as a test fixture.
+5. Figures and `setup/` + `run/` on `main` — done. Walkthrough notebook still to do; the synthetic
+   path stays as a test fixture.
 
 ## Limitations
 
