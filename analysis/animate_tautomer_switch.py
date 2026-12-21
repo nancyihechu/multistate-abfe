@@ -64,7 +64,9 @@ assert f"{DG_COMBINED:.2f}" == "-6.72", DG_COMBINED
 W, H = 1280, 720  # output size
 SS = 2  # supersampling factor for smooth marker edges
 FPS = 24
-DURATION = 25.0
+STORY = 25.0  # storyboard length in 'story seconds' (all timings below)
+SLOW = 1.6  # playback stretch: the movie runs STORY * SLOW = 40 s
+DURATION = STORY * SLOW
 
 PAPER = (255, 255, 255, 255)
 INK = (22, 22, 22, 255)
@@ -81,7 +83,18 @@ ELEMENT = {  # fill, hatch, display radius in angstrom (exaggerated, doodle styl
     "C": ((32, 32, 32), (70, 70, 70), 0.74),
     "N": ((70, 118, 222), (45, 88, 180), 0.72),
     "H": ((252, 252, 252), (226, 226, 226), 0.46),
+    # The N-H hydrogen is the ONLY thing that differs between the two tautomers, so it gets its
+    # own colour everywhere: gold H opposite the Br = 4-bromo, gold H next to the Br = 5-bromo.
+    "HN": ((250, 196, 40), (222, 160, 20), 0.50),
     "Br": ((158, 64, 34), (120, 44, 22), 0.98),
+}
+
+# His102 is also an imidazole ring. Drawn in the protein's muted greys so it can never be read as
+# a second copy of the ligand (first-cut feedback: it was mistaken for 4-bromo staying behind).
+PROT_EL = {
+    "C": ((192, 192, 192), (172, 172, 172), 0.74),
+    "N": ((200, 208, 226), (182, 190, 210), 0.72),
+    "H": ((250, 250, 250), (228, 228, 228), 0.46),
 }
 
 FONT_URLS = {
@@ -286,8 +299,8 @@ def draw_ligand(img, cx, cy, scale, rot, seed, boil, alpha=1.0, h1=1.0, h3=0.0):
     ball("Br", sub["Br"], 11, 1.0)
     ball("H", sub["H2"], 12, 1.0)
     ball("H", sub["H5"], 13, 1.0)
-    ball("H", sub["H1"], 14, h1)
-    ball("H", sub["H3"], 15, h3)
+    ball("HN", sub["H1"], 14, h1)
+    ball("HN", sub["H3"], 15, h3)
     for i, nm in enumerate(["C4", "C5", "C2", "N3", "N1"]):
         ball(nm[0], ring[nm], 20 + i, 1.0)
     return P(sub["H1"]), P(ring["N1"])
@@ -349,7 +362,7 @@ def draw_his(img, boil, alpha=1.0):
     cb = (cgx + 1.5 * SCALE * u[0], cgy + 1.5 * SCALE * u[1])
     ca = (cb[0] + 1.6 * SCALE * 0.2, cb[1] + 1.6 * SCALE * 0.98)
     marker_line(img, [(cgx, cgy), cb, ca, (ca[0] + 15, ca[1] + 40)], INK, 9, 601, boil, alpha)
-    marker_ball(img, *cb, ELEMENT["C"][2] * SCALE * 0.9, *ELEMENT["C"][:2], 602, boil, alpha)
+    marker_ball(img, *cb, PROT_EL["C"][2] * SCALE * 0.9, *PROT_EL["C"][:2], 602, boil, alpha)
     for nm in ("CE1", "CD2", "NE2"):
         x, y, a = at[nm]
         L = 1.01 if nm == "NE2" else 1.08
@@ -357,8 +370,8 @@ def draw_his(img, boil, alpha=1.0):
             img,
             x + L * SCALE * math.cos(a),
             y + L * SCALE * math.sin(a),
-            ELEMENT["H"][2] * SCALE,
-            *ELEMENT["H"][:2],
+            PROT_EL["H"][2] * SCALE,
+            *PROT_EL["H"][:2],
             610 + len(nm),
             boil,
             alpha,
@@ -366,7 +379,7 @@ def draw_his(img, boil, alpha=1.0):
     for i, nm in enumerate(["CD2", "CG", "CE1", "NE2", "ND1"]):
         x, y, _ = at[nm]
         el = nm[0]
-        marker_ball(img, x, y, ELEMENT[el][2] * SCALE, *ELEMENT[el][:2], 620 + i, boil, alpha)
+        marker_ball(img, x, y, PROT_EL[el][2] * SCALE, *PROT_EL[el][:2], 620 + i, boil, alpha)
     return at["ND1"][:2]
 
 
@@ -413,7 +426,16 @@ def pocket_background(boil):
     d.line(cav + [cav[0]], fill=INK, width=4 * SS, joint="curve")
     hand_text(img, 300, 572, "T4 LYSOZYME", "marker", 20, (120, 120, 120, 255), tilt=-1)
     nd1 = draw_his(img, boil)
-    hand_text(img, nd1[0] + 95, nd1[1] + 70, "HIS102", "marker", 22, INK, tilt=-2)
+    hand_text(
+        img,
+        nd1[0] + 95,
+        nd1[1] + 70,
+        "HIS102\n(protein)",
+        "marker",
+        22,
+        (110, 110, 110, 255),
+        tilt=-2,
+    )
     return img
 
 
@@ -428,7 +450,7 @@ def scene_pocket(t, boil, bg):
     present = seg(t, 1.0, 1.4)
     if present <= 0:
         return img
-    ghost = 1 - 0.62 * seg(t, 5.5, 6.2) + 0.62 * seg(t, 8.4, 9.0)
+    ghost = 1 - 0.4 * seg(t, 5.5, 6.2) + 0.4 * seg(t, 8.4, 9.0)
     swap = seg(t, 6.4, 8.4)
     shimmer = 0.08 * math.sin(2 * math.pi * 2.0 * t) if 5.5 < t < 9.0 else 0.0
     h1 = 1 - swap
@@ -443,6 +465,16 @@ def scene_pocket(t, boil, bg):
             a = hx + 14 + (ndx - hx - 36) * k / n
             b = a + (ndx - hx - 36) / n * 0.55
             marker_line(img, [(a, LIG[1]), (b, LIG[1])], PURPLE, 3, 900 + k, 0, hb, amp=0.3)
+    # one dashed pink outline around the single molecule while it is "ghostly": it is one
+    # molecule changing, not a second one arriving
+    halo = window(t, 5.6, 9.0, 0.5)
+    if halo > 0.01:
+        ring = wobble_ring(LIG[0] + 2, LIG[1], 3.3 * SCALE, 950, boil, amp=0.05, n=60)
+        hl = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hl)
+        for k in range(0, 60, 2):
+            hd.line([ring[k], ring[k + 1]], fill=PINK, width=3 * SS)
+        _fade_into(img, hl, halo)
     draw_ligand(img, lx, ly, SCALE, rot, 100, boil, alpha=present * (ghost + shimmer), h1=h1, h3=h3)
 
     # labels on the right
@@ -452,7 +484,16 @@ def scene_pocket(t, boil, bg):
     hand_text(img, X, 255, f"{DG_4BROMO:.2f}", "marker", 96, INK, a4, seg(t, 3.0, 3.8), tilt=1)
     hand_text(img, X + 285, 305, "kcal/mol", "hand", 26, GREY, a4 * seg(t, 3.6, 4.0))
     hand_text(
-        img, X, 395, "its NH points at His102", "hand", 28, PURPLE, a4, seg(t, 3.8, 4.6), tilt=0.5
+        img,
+        X,
+        395,
+        "its N-H (gold H) points at His102",
+        "hand",
+        28,
+        PURPLE,
+        a4,
+        seg(t, 3.8, 4.6),
+        tilt=0.5,
     )
     note = window(t, 5.6, 9.3, 0.4)
     hand_text(
@@ -486,7 +527,7 @@ def scene_water(t, boil):
     g = np.random.default_rng(11)
     n = 30  # 29 + 1 -> 96.7%; the labels give the computed 96.6 / 3.4
     cols = 10
-    special = 17
+    special = 26  # bottom row, right above its own label
     tt = t - 12.0
     for i in range(n):
         r, c = divmod(i, cols)
@@ -498,7 +539,7 @@ def scene_water(t, boil):
             img,
             x,
             y,
-            11.5,
+            13.0,
             rot,
             1000 + 40 * i,
             boil,
@@ -507,8 +548,30 @@ def scene_water(t, boil):
             h3=1.0 if is5 else 0.0,
         )
         if is5:
-            ring = wobble_ring(x, y, 44, 77, boil, amp=0.06)
-            ImageDraw.Draw(img).line(ring + [ring[0]], fill=PINK, width=4 * SS, joint="curve")
+            # findable: a pulsing pink circle and a handwritten tag on the single 5-bromo
+            pulse = 1 + 0.12 * math.sin(2 * math.pi * 1.2 * tt)
+            ring = wobble_ring(x, y, 50 * pulse, 77, boil, amp=0.06)
+            ImageDraw.Draw(img).line(ring + [ring[0]], fill=PINK, width=5 * SS, joint="curve")
+            spot = (x, y)
+    bx, by = spot[0] - 52, spot[1] + 56
+    ImageDraw.Draw(img).rounded_rectangle(
+        [(bx - 6) * SS, (by - 4) * SS, (bx + 112) * SS, (by + 56) * SS],
+        radius=10 * SS,
+        fill=(255, 255, 255, 235),
+    )
+    hand_text(
+        img,
+        bx,
+        by,
+        "5-BROMO\nis this one",
+        "marker",
+        22,
+        PINK,
+        1,
+        seg(t, 13.0, 13.6),
+        anchor="la",
+        tilt=3,
+    )
     hand_text(img, 70, 120, "IN WATER, NO POCKET:", "marker", 30, INK, 1, seg(t, 12.9, 13.6))
     hand_text(
         img,
@@ -546,7 +609,15 @@ def scene_water(t, boil):
         tilt=1,
     )
     hand_text(
-        img, 700, 612, "(the circled one: about 1 in 30)", "hand", 24, GREY, 1, seg(t, 14.6, 15.1)
+        img,
+        700,
+        612,
+        "(the circled one: 1 in 30. gold H next to the Br)",
+        "hand",
+        24,
+        GREY,
+        1,
+        seg(t, 14.6, 15.1),
     )
     return img
 
@@ -792,7 +863,7 @@ class Renderer:
         self.pocket_bg = [pocket_background(b) for b in range(3)]
 
     def frame(self, t: float) -> Image.Image:
-        boil = int(t * FPS) // 3 % 3  # redraw the "ink" every 3 frames, like hand animation
+        boil = int(t * SLOW * FPS) // 3 % 3  # redraw the "ink" every 3 frames, like hand animation
         img = self.pages[boil].copy()
         # scenes dip through the blank page rather than cross-dissolving two busy drawings
         a_pocket = 1 - seg(t, 12.0, 12.45)
@@ -872,7 +943,7 @@ def main(argv=None):
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for i in range(n):
-        proc.stdin.write(r.frame(i / FPS).tobytes())
+        proc.stdin.write(r.frame(i / FPS / SLOW).tobytes())
         if i % FPS == 0:
             print(f"  {i / FPS:4.0f} s", end="\r", flush=True)
     proc.stdin.close()
