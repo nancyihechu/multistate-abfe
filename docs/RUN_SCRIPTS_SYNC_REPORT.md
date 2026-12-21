@@ -1,7 +1,7 @@
 # Hellbender run-script audit
 
-Compared the read-only pilot and M102H run trees with `537123c` on
-`claude/project-thread-vdo9qf`. The active `run/` and `setup/` files also
+Compared the read-only pilot and M102H run trees with commit `537123c`
+(the PR #8 scripts). The active `run/` and `setup/` files also
 match `origin/main` at `15c283d`. Added **six historical batch scripts**
 and **four solution-offset inputs**. No active driver changed.
 
