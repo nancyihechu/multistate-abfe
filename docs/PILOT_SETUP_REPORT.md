@@ -5,7 +5,7 @@ windows passed preprocessing. A100 timing and GPU-hour projection pending.**
 No production ABFE was launched. 2026-12-15 follow-ups in §11.
 Date: 2026-12-14. Host: Hellbender (University of Missouri), SLURM, `gpu` partition.
 Repo branch: `pilot/t4l-setup` (see `git log`).
-Simulation data: `/cluster/pixstor/dkhf3-lab/users/nancy/abfe-pilot/` (outside the repo).
+Simulation data: `abfe-pilot/` on cluster project storage (outside the repo).
 
 > See §10 for progress. No binding free energy has been computed. The simulation
 > temperature is 298 K; the reference ITC measurement was at 283 K, pH 6.8.
