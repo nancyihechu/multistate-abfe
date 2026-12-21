@@ -1,0 +1,62 @@
+; npt_unrestrained.mdp -- 1 ns NPT with solute position restraints
+; Plain MD: NO free-energy block.
+; C-rescale barostat (Bernetti & Bussi 2020), PROTOCOL.md section 7: correct
+; volume fluctuations and stable from a non-equilibrium start, so the same
+; barostat is used for equilibration and production.
+define                   = -DPOSRES
+integrator               = sd
+tinit                    = 0
+dt                       = 0.002
+nsteps                   = 500000        ; 1 ns
+nstcomm                  = 100
+comm-mode                = Linear
+; Output
+nstxout                  = 0
+nstvout                  = 0
+nstfout                  = 0
+nstlog                   = 5000
+nstenergy                = 5000
+nstxout-compressed       = 5000
+; Neighbour searching and short-range non-bonded
+cutoff-scheme            = verlet
+nstlist                  = 100
+pbc                      = xyz
+verlet-buffer-tolerance  = 0.005
+; Electrostatics
+coulombtype              = PME
+rcoulomb                 = 1.2
+pme-order                = 4
+fourierspacing           = 0.16
+ewald-rtol               = 1e-5
+; van der Waals
+vdwtype                  = cutoff
+vdw-modifier             = potential-shift
+rvdw                     = 1.2
+DispCorr                 = EnerPres
+; Temperature -- handled by the sd integrator
+tc-grps                  = system
+tau-t                    = 1.0
+ref-t                    = 298
+ld-seed                  = -1
+gen-vel                  = no
+; Pressure
+pcoupl                   = C-rescale
+pcoupltype               = isotropic
+tau-p                    = 1.0
+compressibility          = 4.5e-5
+ref-p                    = 1.0
+; Required because this stage combines pressure coupling with position
+; restraints. Without it grompp warns: "You are using pressure coupling with
+; absolute position restraints, this will give artifacts." The restraint
+; reference coordinates are absolute, so when the barostat rescales the box the
+; restrained positions no longer correspond to the scaled system and the solute
+; is pulled against the box change. refcoord-scaling = com scales the reference
+; coordinates with the box (as a rigid centre-of-mass translation), which is the
+; right choice for restraining a single solute.
+refcoord-scaling         = com
+; Constraints
+constraints              = h-bonds
+constraint-algorithm     = lincs
+lincs-order              = 4
+lincs-iter               = 1
+continuation             = yes
