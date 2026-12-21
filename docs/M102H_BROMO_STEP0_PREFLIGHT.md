@@ -1,6 +1,6 @@
 # M102H 4-bromoimidazole production: Step 0 preflight
 
-Branch `claude/project-thread-rgefsy`, 2026-12-17. No GPU time used; no
+Commit `e90d633`, 2026-12-17. No GPU time used; no
 production submitted. Step 0 of
 `docs/OPENCODE_M102H_BROMOIMIDAZOLE_PRODUCTION.md`, run with:
 
