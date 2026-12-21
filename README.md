@@ -8,11 +8,13 @@ you measure is not the ABFE of whichever state you guessed — it is a Boltzmann
 over states. This repo computes the per-state ABFEs, combines them properly, propagates the error,
 and shows how much the answer moves.**
 
-> **Status: step 2 of 5.** The core math (`analysis/multistate.py`), the Boresch correction
-> (`analysis/restraints.py`), their tests and the full derivation (`docs/THEORY.md`) are done and
-> green. Figures, simulation setup and real numbers are not in yet; everything below marked *(pending)* is a placeholder, and no figure
-> file exists until `make figures` lands. Nothing in this README asserts a result that has been
-> computed. See [Build order](#build-order).
+> **Status (2026-12-21): first real results are in.** The core math (`analysis/multistate.py`),
+> the Boresch correction (`analysis/restraints.py`), their tests and the derivation
+> (`docs/THEORY.md`) are on `main` and green. Three GROMACS double-decoupling campaigns have run on
+> the cluster, including the first ligand-side multistate result (4-bromoimidazole, two tautomers);
+> see [Results](#results). Still missing: figures, the protein-side multistate (His102 HID/HIE),
+> replicates, and the setup/run scripts on `main`. Anything marked *(pending)* is a placeholder.
+> Raw simulation data stays on the cluster and is not in this repo.
 
 *(pending — figure 3: combined ΔG vs experiment goes here)*
 
@@ -47,7 +49,64 @@ weights come from, and the protein side-chain extension: **[docs/THEORY.md](docs
 
 ## Results
 
-*(pending — per-state / combined / experimental table, plus naive-single-state vs multistate MUE)*
+All values are real GROMACS output, kcal/mol at 298 K, MBAR, cycle
+ΔG_bind = ΔG_water − ΔG_complex + ΔG_confine. **Every number is one replicate.** The MBAR error
+bars (±0.03–0.06) only measure noise inside that one run; the realistic uncertainty is about
+0.3–0.5 kcal/mol, so do not quote the MBAR σ as accuracy.
+
+| System | Ligand / state | ΔG_bind (calc) | Experiment | Calc − exp |
+|---|---|---:|---:|---:|
+| T4L L99A/M102Q (PDB 1LI2), pilot | phenol, one pose | −3.86 | −5.24 ¹ | +1.4 (too weak) |
+| T4L L99A/M102H (PDB 4I7L), His102 = HIE | phenol, one pose | −4.53 | −5.44 ² | +0.9 (too weak) |
+| T4L L99A/M102H (PDB 4I7P), His102 = HIE | 4-bromo tautomer (T4) | −6.74 | — | — |
+| same | 5-bromo tautomer (T5), two poses summed | −3.83 | — | — |
+| same | **4-bromoimidazole, tautomers combined** | **−6.72** | −4.78 ² | **−1.9 (too strong)** |
+
+¹ Boyce *et al.*, *J. Mol. Biol.* 2009 (ITC at 283 K, pH 6.8, so not the same temperature as the
+simulation). ² Merski & Shoichet, *J. Med. Chem.* **2013**, 56, 2874–2884,
+[doi:10.1021/jm301823g](https://doi.org/10.1021/jm301823g) (ITC at 298 K, pH 5.0).
+
+What the numbers say:
+
+- **The pipeline works end to end.** Setup, Boresch restraints (ΔG_confine +6.7 to +7.2 per
+  state), decoupling, MBAR and the multistate combination all produce sane numbers.
+- **The combined bromoimidazole value is essentially the 4-bromo tautomer alone.** In water 5-bromo
+  is only ~0.6–3.4 % of the ligand (QM offset +1.98 to +3.01 kcal/mol, depending on method), and it
+  also binds ~3 kcal/mol weaker, so it contributes < 0.001 kcal/mol. That is a result of the
+  weighting, not an omission. The two 5-bromo poses stay ~2.9 Å apart and do not interconvert, so
+  their Boltzmann factors are added (no division by two; Sakae *et al.* 2019, eq. 13).
+- **Phenol underbinds while bromoimidazole overbinds in the same pocket.** A single systematic
+  error such as missing cavity water cannot explain both, so the error looks ligand-dependent.
+  The leading (unproven) suspect is fixing His102 as HIE: with HIE the free Nδ1 accepts the ligand
+  NH, which suits 4-bromo by construction. Testing this needs the protein-side multistate below.
+- **The pilot underbinding is not unique to this setup.** Sakae *et al.* (*J. Comput. Chem.* 2019,
+  [doi:10.1002/jcc.26078](https://doi.org/10.1002/jcc.26078)) ran ABFE on phenol in the same
+  L99A/M102Q pocket with two poses and got −4.84 vs −5.24 experimental.
+- **Symmetry correction not yet applied to phenol.** Phenol's ring flip was never seen in the runs,
+  so −RT ln 2 = −0.41 kcal/mol likely applies (pilot → −4.27, His pocket → −4.94). Not yet decided.
+
+Run reports with convergence checks (on branch `claude/project-thread-rgefsy`, not yet on `main`):
+[pilot](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/PILOT_PRODUCTION_REPORT.md),
+[M102H setup](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/M102H_SETUP_REPORT.md),
+[M102H phenol](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/M102H_PHENOL_PRODUCTION_REPORT.md),
+[M102H 4-bromoimidazole](https://github.com/nancyihechu/multistate-abfe/blob/claude/project-thread-rgefsy/docs/M102H_BROMO_PRODUCTION_REPORT.md).
+
+### Open issues (what is *not* done)
+
+- **His102 is fixed as HIE.** This is a stated assumption, not a result. PROPKA puts its pKa at
+  ~3.4 (neutral at pH 5.0) but cannot tell HIE from HID. The protein-side multistate (alchemical
+  HIE ↔ HID leg, apo and complex) has not been run.
+- **Cavity hydration is unresolved.** No water entered the pocket even in the fully decoupled
+  windows. The paper suggests the empty cavity holds ordered water near His102. We cannot yet tell
+  "truly dry" from "too short to fill" (2–4 ns per window).
+- **The tautomer offset in water (+1.98 vs +3.01 kcal/mol) was never settled** between QM methods.
+  It barely moves the current answer (0.017 kcal/mol) but would matter for a ligand whose
+  tautomers are closer in population.
+- **Sampling:** one 5-bromo pose (T5(ii)) fails the half-split check; a few windows in each run have
+  < 50 uncorrelated samples (phenol OH rotation is the slow mode). None of these change the combined
+  bromoimidazole number, but they are not fixed.
+- **Charged ligands:** the finite-size correction (see [Limitations](#limitations)) is still
+  described here only, not implemented. All ligands run so far are neutral.
 
 ## Reproduce the figures in 90 seconds
 
@@ -56,12 +115,14 @@ conda env create -f environment.yml && conda activate multistate-abfe && make fi
 ```
 
 No GROMACS, no cluster, no downloads. *(pending: `make figures` is not implemented yet. `make test`
-works now and takes under a second.)*
+works now and takes a few seconds.)*
 
 ## Reproduce the simulations
 
-*(pending — see [docs/PROTOCOL.md](docs/PROTOCOL.md) for the exact protocol, Slurm instructions and
-expected wall time per window on one GPU.)*
+*(pending.)* Setup and production were run on the Hellbender cluster (SLURM, A100, GROMACS
+2022.5) from the prompts and scripts on the `setup/t4l-m102h` and `claude/project-thread-rgefsy`
+branches. Force field: ff14SB / TIP3P protein and water, GAFF2 / AM1-BCC ligands. These have not
+been cleaned up and merged into `setup/` and `run/` on `main` yet.
 
 ## Build order
 
@@ -71,17 +132,21 @@ expected wall time per window on one GPU.)*
    correction, refactored from the existing working script, pinned to its reference numbers (at
    300 K; the default is now the 298 K production temperature). Whole suite: 122 tests + 2 doctests
    green (`make test`).
-3. Figures and the walkthrough notebook, driven by the synthetic data.
-4. `setup/` and `run/` for T4 lysozyme L99A/M102Q (development and CI system), then BACE-1.
-5. Real numbers replace the synthetic ones; the synthetic path stays as a test fixture.
+3. **Simulations, first round** — done (one replicate each, scripts not yet on `main`): phenol
+   pilot in T4L L99A/M102Q; switch to T4L L99A/M102H; phenol and 4-bromoimidazole (two tautomers,
+   three poses) in the His pocket with His102 = HIE. See [Results](#results).
+4. **Next science step** — protein-side multistate: empty-pocket hydration MD plus an HIE ↔ HID
+   alchemical leg (apo and bound). Then replicates.
+5. Figures, walkthrough notebook, and `setup/` + `run/` merged onto `main`; the synthetic path stays
+   as a test fixture.
 
 ## Limitations
 
 Read this section before the figures, not after.
 
-- **n = 2–3 ligands. This is a demonstration of a method, not a benchmark.** Two or three ligands
+- **n = 2 ligands (phenol, 4-bromoimidazole) in one protein. This is a demonstration of a method, not a benchmark.** Two ligands
   cannot establish that multistate treatment improves accuracy; with n that small, MUE and RMSE are
-  descriptive statistics of three numbers and nothing more. If the multistate result agrees better
+  descriptive statistics of two numbers and nothing more. If the multistate result agrees better
   with experiment here, that is an anecdote. The claim this repo can actually support is narrower and
   does not depend on the comparison: that the combination is the formally correct quantity, that it
   differs from the single-state answer by a stated amount, and that the difference is traceable to
@@ -140,7 +205,8 @@ Read this section before the figures, not after.
   decomposition is not clean. For a buried catalytic dyad this is defensible; for an exposed
   histidine it is shaky. The apo side-chain free energy is also the single hardest input here to
   obtain honestly, and it is the one the result is most sensitive to that has the least independent
-  validation. This is the weakest part of the repo and it is done for one ligand only.
+  validation. This is the weakest part of the repo. **Status:** not done yet. All current runs hold
+  His102 fixed as HIE, with no HID state at all.
 - **Fixed protonation throughout; no constant-pH MD.** The entire approach exists because
   interconversion is not sampled. Constant-pH MD would replace both this and the previous limitation
   with one calculation; it is out of scope and is the obvious thing a reviewer should ask for.
