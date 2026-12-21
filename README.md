@@ -12,11 +12,18 @@ and shows how much the answer moves.**
 > the Boresch correction (`analysis/restraints.py`), their tests and the derivation
 > (`docs/THEORY.md`) are on `main` and green. Three GROMACS double-decoupling campaigns have run on
 > the cluster, including the first ligand-side multistate result (4-bromoimidazole, two tautomers);
-> see [Results](#results). Still missing: figures, the protein-side multistate (His102 HID/HIE),
-> replicates, and the setup/run scripts on `main`. Anything marked *(pending)* is a placeholder.
+> see [Results](#results). Still missing: the per-window figures (cumulative ΔG and MBAR overlap,
+> which need numbers exported from the cluster), the protein-side multistate (His102 HID/HIE) and
+> replicates. Anything marked *(pending)* is a placeholder.
 > Raw simulation data stays on the cluster and is not in this repo.
 
-*(pending — figure 3: combined ΔG vs experiment goes here)*
+![Calculated vs experimental binding free energy](docs/img/fig1_calc_vs_exp.png)
+
+*Figure 1. Calculated vs experimental ΔG_bind (kcal/mol, simulations at 298 K, one replicate each).
+Error bars are ±0.5 kcal/mol, the upper end of the estimated 0.3–0.5 kcal/mol one-replicate
+uncertainty; they are an estimate, not a computed statistic (the MBAR σ of 0.04–0.06 is far smaller
+and is not shown). Grey band: ±1 kcal/mol around y = x. Open circle: the pilot's experimental value
+was measured at 283 K (Boyce 2009), not 298 K. No phenol symmetry correction is applied.*
 
 ## The problem in three sentences
 
@@ -27,7 +34,7 @@ composition is set by the pH and the pKa, and whose best binder may not be its m
 The gap between those two quantities is a population penalty of 1.37 kcal/mol per factor of ten of
 under-population at 300 K, and single-state ABFE throws it away silently.
 
-*(pending — figure 2: solution weights vs bound populations goes here)*
+*(pending — schematic: solution weights vs bound populations goes here)*
 
 ## The method
 
@@ -75,6 +82,14 @@ What the numbers say:
   also binds ~3 kcal/mol weaker, so it contributes < 0.001 kcal/mol. That is a result of the
   weighting, not an omission. The two 5-bromo poses stay ~2.9 Å apart and do not interconvert, so
   their Boltzmann factors are added (no division by two; Sakae *et al.* 2019, eq. 13).
+
+  ![Per-tautomer and per-pose binding free energies](docs/img/fig4_tautomer_breakdown.png)
+
+  *Figure 4. 4-Bromoimidazole ΔG_bind by tautomer and pose (kcal/mol, 298 K, His102 = HIE, one
+  replicate, MBAR σ 0.03–0.04 not shown). The two 5-bromo poses are Boltzmann-summed (no division
+  by two); "both tautomers" weights 4-bromo and 5-bromo by their populations in water (+1.98
+  kcal/mol offset, 5-bromo = 3.4 % of free ligand; the +3.01 offset gives −6.73). Dashed line: ITC,
+  Merski & Shoichet 2013.*
 - **Phenol underbinds while bromoimidazole overbinds in the same pocket.** A single systematic
   error such as missing cavity water cannot explain both, so the error looks ligand-dependent.
   The leading (unproven) suspect is fixing His102 as HIE: with HIE the free Nδ1 accepts the ligand
@@ -86,7 +101,7 @@ What the numbers say:
   so −RT ln 2 = −0.41 kcal/mol likely applies (pilot → −4.27, His pocket → −4.94). Not yet decided.
 
 Run reports with convergence checks (copied verbatim from the cluster runs; the scripts they
-mention under `run/` and `analysis/` are not on `main` yet):
+mention are under `run/`, `setup/` and `analysis/`):
 [pilot setup](docs/PILOT_SETUP_REPORT.md),
 [pilot production](docs/PILOT_PRODUCTION_REPORT.md),
 [M102H setup](docs/M102H_SETUP_REPORT.md),
@@ -111,14 +126,28 @@ mention under `run/` and `analysis/` are not on `main` yet):
 - **Charged ligands:** the finite-size correction (see [Limitations](#limitations)) is still
   described here only, not implemented. All ligands run so far are neutral.
 
-## Reproduce the figures in 90 seconds
+## Reproduce the figures
 
 ```bash
 conda env create -f environment.yml && conda activate multistate-abfe && make figures
 ```
 
-No GROMACS, no cluster, no downloads. *(pending: `make figures` is not implemented yet. `make test`
-works now and takes a few seconds.)*
+`make figures` takes a few seconds once the environment exists (building the conda environment
+itself takes longer). No GROMACS, no cluster, no downloads. It reads the bundled numbers in
+`results/*.csv` (copied from the run reports in `docs/`), writes PNGs to `results/figures/` and
+copies them to `docs/img/` for this README.
+
+| Figure | Status |
+|---|---|
+| 1. Calculated vs experimental ΔG | **built from real results** |
+| 4. Tautomer / pose breakdown | **built from real results** |
+| 2. Cumulative ΔG along the λ path, per leg | script ready; *skipped* until the per-window CSVs are exported from the cluster |
+| 3. MBAR overlap matrix, per leg | script ready; *skipped* until the per-window CSVs are exported from the cluster |
+
+Figures 2 and 3 need per-window MBAR numbers that live only on the cluster. The exporter is
+`analysis/export_per_window.py`, and the step-by-step prompt is
+[docs/OPENCODE_EXPORT_PER_WINDOW.md](docs/OPENCODE_EXPORT_PER_WINDOW.md). Until those CSVs are
+committed, `make figures` prints `SKIPPED` for them; it never draws them from placeholder data.
 
 ## Reproduce the simulations
 

@@ -1,0 +1,10 @@
+# 4-bromoimidazole in T4L L99A/M102H (His102 = HIE): per-state binding free energies, kcal/mol, 298 K.
+# Copied from docs/M102H_BROMO_PRODUCTION_REPORT.md (first table). One replicate, MBAR.
+# `combined` uses the +1.98 kcal/mol GFN2-xTB/ALPB solution offset (T5 = 3.41 % of free ligand);
+# the +3.01 offset gives -6.732 (T5 = 0.62 %).
+key,label,dg_bind_kcal,mbar_sigma_kcal
+T4,4-bromo,-6.736,0.037
+T5i,"5-bromo, pose i",-3.574,0.035
+T5ii,"5-bromo, pose ii",-3.198,0.042
+T5,"5-bromo, summed",-3.826,0.033
+combined,both tautomers,-6.716,0.037

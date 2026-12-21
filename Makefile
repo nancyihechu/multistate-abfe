@@ -19,8 +19,9 @@ lint:  ## Static checks
 	$(PYTHON) -m ruff format --check analysis setup run tests
 
 .PHONY: figures
-figures: $(FIGDIR)  ## Regenerate every figure from bundled results (target: < 2 min)
+figures: $(FIGDIR)  ## Regenerate every figure whose data is bundled (seconds; per-window figs need cluster CSVs)
 	$(PYTHON) -m analysis.figures --all --outdir $(FIGDIR)
+	mkdir -p docs/img && cp $(FIGDIR)/fig*.png docs/img/
 
 $(FIGDIR):
 	mkdir -p $(FIGDIR)
