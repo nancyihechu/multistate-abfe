@@ -12,8 +12,7 @@ and shows how much the answer moves.**
 > the Boresch correction (`analysis/restraints.py`), their tests and the derivation
 > (`docs/THEORY.md`) are on `main` and green. Three GROMACS double-decoupling campaigns have run on
 > the cluster, including the first ligand-side multistate result (4-bromoimidazole, two tautomers);
-> see [Results](#results). Still missing: the per-window figures (cumulative ΔG and MBAR overlap,
-> which need numbers exported from the cluster), the protein-side multistate (His102 HID/HIE) and
+> see [Results](#results). Still missing: the protein-side multistate (His102 HID/HIE) and
 > replicates. Anything marked *(pending)* is a placeholder.
 > Raw simulation data stays on the cluster and is not in this repo.
 
@@ -100,6 +99,24 @@ What the numbers say:
 - **Symmetry correction not yet applied to phenol.** Phenol's ring flip was never seen in the runs,
   so −RT ln 2 = −0.41 kcal/mol likely applies (pilot → −4.27, His pocket → −4.94). Not yet decided.
 
+### Convergence along the λ path
+
+![Cumulative ΔG along the lambda path](docs/img/fig2_cumulative_dg.png)
+
+*Figure 2. Cumulative MBAR ΔG from the fully coupled window 0 to each window, coupled → decoupled,
+kcal/mol, 298 K, one replicate (MBAR σ shown, mostly smaller than the markers). Complex legs run
+restraints on (windows 0–14), charges off (15–18), vdW off (19–33); water legs run charges off (0–4),
+vdW off (5–19). With `couple-intramol = yes` the ligand's own intramolecular non-bonded terms are
+switched off too, so a single leg is not a hydration or binding free energy; only
+water − complex + Boresch correction is physical.*
+
+![MBAR overlap matrices](docs/img/fig3_overlap_matrices.png)
+
+*Figure 3. MBAR overlap matrices, log colour scale, 0.03 = flag threshold. Overlap elements scale
+with the number of decorrelated samples in the target window, so windows with many samples show as
+bright columns. Every leg is connected along the diagonal; the weakest neighbour pairs (0.0001–0.003
+in the complex legs) are the low-sample windows discussed in each run report.*
+
 Run reports with convergence checks (copied verbatim from the cluster runs; the scripts they
 mention are under `run/`, `setup/` and `analysis/`):
 [pilot setup](docs/PILOT_SETUP_REPORT.md),
@@ -137,17 +154,11 @@ itself takes longer). No GROMACS, no cluster, no downloads. It reads the bundled
 `results/*.csv` (copied from the run reports in `docs/`), writes PNGs to `results/figures/` and
 copies them to `docs/img/` for this README.
 
-| Figure | Status |
-|---|---|
-| 1. Calculated vs experimental ΔG | **built from real results** |
-| 4. Tautomer / pose breakdown | **built from real results** |
-| 2. Cumulative ΔG along the λ path, per leg | script ready; *skipped* until the per-window CSVs are exported from the cluster |
-| 3. MBAR overlap matrix, per leg | script ready; *skipped* until the per-window CSVs are exported from the cluster |
-
-Figures 2 and 3 need per-window MBAR numbers that live only on the cluster. The exporter is
-`analysis/export_per_window.py`, and the step-by-step prompt is
-[docs/OPENCODE_EXPORT_PER_WINDOW.md](docs/OPENCODE_EXPORT_PER_WINDOW.md). Until those CSVs are
-committed, `make figures` prints `SKIPPED` for them; it never draws them from placeholder data.
+All four figures are built from real results. Figures 1 and 4 use the headline numbers in
+`results/*.csv`; figures 2 and 3 use the per-window MBAR numbers in `results/per_window/`, which
+were exported on the cluster with `analysis/export_per_window.py`. The exporter refits MBAR
+exactly as the production analysis did and refuses to write a leg unless its final ΔG matches the
+reported value within 0.005 kcal/mol and its overlaps match the stored ones.
 
 ## Reproduce the simulations
 

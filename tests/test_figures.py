@@ -118,3 +118,20 @@ def test_exporter_accepts_pilot_style_neighbour_overlaps(tmp_path, monkeypatch):
         E.check_overlap("x", ov, {"neighbour": [v + 0.01 for v in neigh]})
     with pytest.raises(SystemExit, match="neither"):
         E.check_overlap("x", ov, {})
+
+
+def test_bundled_per_window_endpoints_match_reports():
+    """Exported curves must end at the leg values printed in the run reports (kcal/mol)."""
+    reported = {
+        "pilot__complex": 6.76,
+        "pilot__ligand": -4.30,
+        "his_phenol__complex": 7.176,
+        "bromo__T4_complex": 24.256,
+        "bromo__T5i_complex": 15.733,
+        "bromo__T5ii_complex": 15.736,
+        "bromo__T4_water": 10.554,
+        "bromo__T5_water": 5.458,
+    }
+    for stem, value in reported.items():
+        assert F.load_cumulative(stem)["dg_cum_kcal"][-1] == pytest.approx(value, abs=0.006)
+        F.load_overlap(stem)  # square, rows sum to 1
