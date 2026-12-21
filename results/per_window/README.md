@@ -1,7 +1,7 @@
 # Per-window MBAR numbers (for Figures 2 and 3)
 
-Empty until exported from the cluster with `analysis/export_per_window.py`
-(prompt: `docs/OPENCODE_EXPORT_PER_WINDOW.md`). Nothing here may be typed in by hand.
+Exported on the cluster with `analysis/export_per_window.py` (2026-12-21); every leg passed the
+endpoint (0.005 kcal/mol) and overlap checks. Nothing here may be typed in by hand.
 
 Two files per leg, named `<campaign>__<leg>`:
 

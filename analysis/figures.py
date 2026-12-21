@@ -380,7 +380,7 @@ def build_all(outdir: Path) -> dict[str, str]:
             status[name] = (
                 "SKIPPED: per-window data not in repo yet, missing "
                 + ", ".join(f"results/per_window/{m}.*.csv" for m in missing)
-                + " (see docs/OPENCODE_EXPORT_PER_WINDOW.md)"
+                + " (export them on the cluster with analysis/export_per_window.py)"
             )
             continue
         fig.savefig(outdir / f"{name}.png")
