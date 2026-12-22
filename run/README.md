@@ -12,6 +12,7 @@ take them from `DATA` / `OUTROOT` environment variables or command-line flags.
 | `phenol_cost_gate.py`, `m102h_after_first.sh` | His-pocket phenol production | `docs/M102H_PHENOL_PRODUCTION_REPORT.md` |
 | `m102h_bromo_step0.py`, `m102h_bromo_step0_grompp.sh` | 4-bromoimidazole preflight | `docs/M102H_BROMO_STEP0_PREFLIGHT.md` |
 | `bromo_legs.sh`, `bromo_array.sh`, `bromo_interactive.sh`, `resubmit_bromo.sh`, `bromo_cost_gate.py`, `m102h_bromo_after_first.sh`, `bromo_coordinates.py`, `bromo_diagnose_t5ii_10ns.sh` | 4-bromoimidazole production (5 legs, run dir `07_prod_bromo`) | `docs/M102H_BROMO_PRODUCTION_REPORT.md` |
+| `decoupling_frames.py` | README decoupling animation: site-water counts and PyMOL frames from the T4 complex leg (CPU only; not yet run) | `docs/DECOUPLING_MOVIE_REPORT.md` (written by the run) |
 
 ## Cluster settings actually used (University of Missouri Hellbender)
 

@@ -4,7 +4,7 @@ This document derives everything `analysis/multistate.py` does. It is written to
 start-to-finish by someone who knows what a free energy is and has run an ABFE, but who has not
 thought carefully about what happens when the ligand is a *mixture* of microstates.
 
-Plain language first, equations second, as promised.
+Plain language first, equations second.
 
 ---
 
