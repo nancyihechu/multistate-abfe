@@ -159,7 +159,7 @@ ligands:
           source: null     # TODO: "experimental, <ref>" or "predicted, <tool> <version>"
 
   # -------------------------------------------------------------------------
-  # T4L L99A/M102H -- His102 held fixed as HIE (ASSUMPTION, see OPENCODE_M102H_SETUP.md)
+  # T4L L99A/M102H -- His102 held fixed as HIE (ASSUMPTION, see docs/M102H_SETUP_REPORT.md)
   # HID and HIP are NOT simulated; no apo-protein legs; no protein-side multistate.
   # Both entries below are status: todo because production has not been run.
   # -------------------------------------------------------------------------

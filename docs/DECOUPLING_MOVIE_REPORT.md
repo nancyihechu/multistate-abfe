@@ -1,7 +1,6 @@
 # Decoupling movie report: 4-bromoimidazole (T4) complex leg
 
-Prompt: `docs/OPENCODE_DECOUPLING_FRAMES.md` (run on branch
-`claude/project-thread-3nnrc0`, PR 16). CPU only; no new simulations.
+Merged as PR 16. CPU only; no new simulations.
 
 ## 1. Step 1 findings: data layout, trajectories, residue names, versions
 
@@ -195,8 +194,7 @@ cp $OUT/site_water_summary.csv $OUT/manifest.csv $OUT/meta.json results/decoupli
 Committed: `docs/img/decoupling_T4.gif`,
 `results/decoupling/site_water_summary.csv`,
 `results/decoupling/manifest.csv`, `results/decoupling/meta.json`, and this
-report. The prompt file `docs/OPENCODE_DECOUPLING_FRAMES.md` was deleted in
-the same commit because every step succeeded. Not committed (stay under
+report. Not committed (stay under
 `$DATA/09_decoupling_movie/`): PNGs, PDBs, and `site_water.csv`.
 
 ## 6. Review (Claude, 2026-12-22)
@@ -236,7 +234,7 @@ seconds, no re-render.
 
 ## 7. High-quality render
 
-Prompt: `docs/OPENCODE_DECOUPLING_HQ.md`. All commands below ran from the repo
+All commands below ran from the repo
 root with `DATA` set to the production data root and the `abfe-movie`
 environment at `~/.conda/envs/abfe-movie` (MDAnalysis 2.11.0, PyMOL 3.1.0,
 Pillow 13.0.0, ffmpeg added with `conda install -y -n abfe-movie
@@ -357,8 +355,7 @@ the Part A GIF.
 ### Files committed
 
 On the cluster branch: `docs/img/decoupling_T4_hq.gif`, `docs/img/decoupling_T4_hq.mp4` (under the
-25 MB limit), this report, and deletion of `docs/OPENCODE_DECOUPLING_HQ.md`
-because Parts A and B both succeeded. Not committed: the 408 PNGs, the PDB
+25 MB limit), and this report. Not committed: the 408 PNGs, the PDB
 frames and `site_water.csv`, which stay under `$DATA/09_decoupling_movie/`.
 The branch was pushed without merging and `main` was not touched. (The two
 binaries were later left out of the merge; see the review below.)
@@ -455,9 +452,7 @@ Result: `docs/img/decoupling_T4_v2.gif`, **3.47 MB** (under 5 MB, so the
 frames were inspected: labels, progress strip and two-line legend are present,
 and the magenta restraint and orange H-bond lines match the frames.
 
-Committed with this report and the CSV; `docs/OPENCODE_DECOUPLING_V2.md` was
-deleted in the same commit because every step succeeded. `docs/img/decoupling_T4.gif`
-was not touched and the branch was pushed without merging or touching `main`.
+Committed with this report and the CSV. `docs/img/decoupling_T4.gif` was not changed.
 
 ## 9. 5-bromo pose i and side-by-side GIF
 
@@ -574,9 +569,7 @@ Copied `$T5/site_water_summary.csv` to
 `results/decoupling/site_water_summary_T5i.csv` and
 `$T5/png_v2/hbonds_0of1.csv` to
 `results/decoupling/hbonds_rendered_frames_T5i.csv`. Committed with the GIF and
-this report; `docs/OPENCODE_DECOUPLING_PAIR.md` was deleted in the same commit
-because every step succeeded. Pushed to the same branch without merging or
-touching `main`.
+this report.
 
 ### Outcome (Claude, 2026-12-22)
 

@@ -1,8 +1,8 @@
 # M102H 4-bromoimidazole production: Step 0 preflight
 
 Commit `e90d633`, 2026-12-17. No GPU time used; no
-production submitted. Step 0 of
-`docs/OPENCODE_M102H_BROMOIMIDAZOLE_PRODUCTION.md`, run with:
+production submitted. Step 0 (preflight) of the 4-bromoimidazole production
+plan (results in `docs/M102H_BROMO_PRODUCTION_REPORT.md`), run with:
 
 ```bash
 envs/abfe-setup/bin/python run/m102h_bromo_step0.py      # items 1, 2, 4

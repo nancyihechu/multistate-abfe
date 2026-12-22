@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Analyse unrestrained 10 ns complex trajectories for the T4L M102H setup.
 
-Reports the observables requested in docs/OPENCODE_M102H_SETUP.md B6 and C4:
+Reports the observables in docs/M102H_SETUP_REPORT.md sections B6 and C4:
 ligand heavy-atom pose RMSD after aligning protein CA to the reference pose,
 ligand-atom -- His102 ND1 distances, water oxygen occupancy near the ligand
 polar atom(s), and the Part A symmetry-axis flip indicator (phenol).
