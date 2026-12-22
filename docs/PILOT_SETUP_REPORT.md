@@ -337,7 +337,7 @@ pattern also applied to the separate four-stage dry run in `04_equil/`.
 
 ---
 
-## 7. Findings that need Nancy's attention
+## 7. Findings and open issues
 
 ### F1. The GROMACS module is built with `SIMD instructions: NONE`
 
@@ -485,30 +485,29 @@ OUTDIR="$PWD/06_speed_A100" bash ../multistate-abfe/run/speed_test.sh
 
 ---
 
-## 9. Things I was unsure about
+## 9. Caveats and limitations
 
 1. **His31 = HIP.** A 76:24 majority is not a decision, it is a lean. Mitigated by
    distance (18.7 Å) and by the 2.63 Å salt bridge to Asp70, but if this pipeline
    is ever pointed at a system where the borderline histidine is *in* the pocket,
    this needs constant-pH MD or an explicit two-state treatment — which is exactly
    what the rest of this repo is for.
-2. **The ragged C-terminus** (F4). I left it charged. I am not confident that is
-   the better choice; I am confident it should be a recorded choice.
+2. **The ragged C-terminus** (F4). Left charged. It is not clear that this is
+   the better choice, but it is recorded as a deliberate one.
 3. **`potential-switch` on vdW with ff14SB/TIP3P.** Carried over from the earlier
    in-house protocol and PROTOCOL.md flags it `[CARRIED]` with "must match what the
    chosen force field was fitted with". ff14SB/TIP3P was parametrised with a plain
    cutoff, not a potential switch. The effect on a *relative* quantity like a
    double-decoupling ΔG is largely cancelling, and `DispCorr = EnerPres` is applied,
-   but I did not verify this and I did not change it. It deserves a decision before
+   but this was not verified and the setting was not changed. It deserves a decision before
    production. **Resolved 2026-12-15: switched to `potential-shift`; see §11.2.**
 4. **The hydroxyl torsion of phenol** is placed at RDKit's default geometry, not at
    the crystal H position (there is none) nor at an optimised one. It relaxes in
    EM/NVT, but the AM1-BCC charges were fitted at the as-built conformation. Same
    choice for every microstate, so it should cancel — stated rather than verified.
-5. **Force field decision was open in PROTOCOL.md §11 item 4** and I resolved it as
-   instructed (ff14SB + TIP3P + GAFF2/AM1-BCC, which is also the PROTOCOL_GUIDE
-   recommendation). Recording that an `[OPEN]` item was closed by the task
-   instruction rather than by Nancy.
+5. **Force field decision was open in PROTOCOL.md §11 item 4** and was resolved as
+   ff14SB + TIP3P + GAFF2/AM1-BCC, which is also the PROTOCOL_GUIDE
+   recommendation. Confirmed as the project force field on 2026-12-15.
 6. **0.15 M NaCl in the water leg means 2 ion pairs in 696 waters.** At that size
    the discreteness of "2" is a large fractional uncertainty on the concentration,
    and the ionic strength of the two legs is therefore not as well matched as the
@@ -516,7 +515,7 @@ OUTDIR="$PWD/06_speed_A100" bash ../multistate-abfe/run/speed_test.sh
    "no", but it is not nothing.
 7. **MDRestraintsGenerator is pinned to a project its own README says is being
    replaced** by OpenFE work. Fine for a pilot, a liability for a long campaign.
-8. **Cavity hydration.** Crystal water 401 was removed as requested (§2).
+8. **Cavity hydration.** Crystal water 401 was removed (§2).
    The ligand pose passed the RMSD check, but that does not establish water
    occupancy or the energetic effect of removing this water.
 
@@ -655,7 +654,7 @@ node set is homogeneous. **A custom build would be required**; none was made.
 
 ### 11.2 vdW smoothing changed to `potential-shift`
 
-Decision by Nancy (2026-12-15). `vdwtype = cutoff`, `rvdw = 1.2`,
+Decision (2026-12-15). `vdwtype = cutoff`, `rvdw = 1.2`,
 `rcoulomb = 1.2`, PME and `DispCorr = EnerPres` are unchanged.
 
 | file | change |

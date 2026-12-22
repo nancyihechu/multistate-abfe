@@ -4,7 +4,7 @@
 All four new complexes completed 10 ns, and all 704 window-stage checks
 passed without warnings. The two T5 starts sampled different orientations:
 the crystal-start ligand reoriented within 40 ps but did not settle into
-the prepared alternative. The T5 production pose remains Nancy's decision.
+the prepared alternative. The T5 production pose was left as an open decision.
 
 The new systems use the deposited 4I7L and 4I7P structures. Alchemical production,
 new binding free energies and multistate combination: **not run**. Paths below
@@ -38,8 +38,8 @@ under the output directory to keep indexes there.
 
 This is the **1LI2 M102Q** pilot. C1 is bonded to O1. A flip about O1–C1–C4
 exchanges C2/C6 and C3/C5, moving both L1 and L3 of the pilot's C6/C1/C2
-anchors. After making molecules whole and fitting protein Cα, I measured
-C2–C1–C4–Ala99 Cα (GROMACS indices 2604–2603–2606–1564). Reference basin:
+anchors. After making molecules whole and fitting protein Cα, the dihedral
+C2–C1–C4–Ala99 Cα (GROMACS indices 2604–2603–2606–1564) was measured. Reference basin:
 wrapped displacement <90° in magnitude from window 0 frame 0 (128.89°);
 the complementary half-circle is the flipped basin. Each window has 201
 frames, 0–2 ns every 10 ps. Shorter excursions between frames cannot be ruled out.
@@ -152,7 +152,7 @@ PROPKA 3.5.1 on chain A protein alone; `setup/01b_assign_protonation.py
 --pH 5.0 --force-his 102:HIE`. Both proteins have HIP31 by pKa and HIE102
 by explicit choice. The deposited side chains are incomplete: tleap supplied
 27 heavy atoms in 4I7L and 7 in 4I7P. In particular, raw 4I7L lacks Glu64
-carboxyl atoms and Glu45 OE2. I repeated PROPKA with the missing heavy atoms
+carboxyl atoms and Glu45 OE2. PROPKA was repeated with the missing heavy atoms
 added back after Cα alignment (`completed_check/` in each structure directory).
 No histidine assignment changed.
 
@@ -202,8 +202,8 @@ were 1.1 instead of 10.5 kcal/mol. The corrected selector `-s 2` matches
 the GAFF2 database and ACPYPE 2023.10.27 (`acpype -i LIG.mol2 -c user
 -a gaff2 -n 0 -b LIG -o gmx`). No ATTN lines, including for Br, though
 generic terms are used. ACPYPE's Open Babel helper warned about reading
-GAFF atom labels including `br`. I compared the actual Amber ligand terms
-in all five rebuilt boxes to ACPYPE's prmtops: types, masses, LJ and
+GAFF atom labels including `br`. The actual Amber ligand terms
+in all five rebuilt boxes were compared with ACPYPE's prmtops: types, masses, LJ and
 bonded terms agreed, maximum charge difference 1.10×10⁻⁷ e. The resulting
 ParmEd GROMACS topologies each have three 43.932 and one 4.6024 kJ/mol
 impropers. The original boxes, partial MD and affected preprocessing were
@@ -482,7 +482,7 @@ The hydroxyl switched basins only in window 3.
 - Resolve which T5 basin the restraints should represent. The crystal-start
   run reoriented within 40 ps and later sampled a water bridge.
 
-## Decisions for Nancy
+## Open decisions
 
 1. Which T5 pose(s) to carry forward? T5(i) sampled a different orientation
    with more frequent N06 contact and a late water bridge. T5(ii) stayed

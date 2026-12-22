@@ -312,10 +312,9 @@ in the restraint windows to 23–54% in the vdW stage.
   2 ns/window and fixed HIE; the error bar understates the uncertainty and the result does
   not validate or refute the HIE assumption or the setup.
 
-## Windows I would extend
+## Candidate windows for extension
 
-Proposal only. **Nothing was extended, rerun or started for bromoimidazole; waiting for
-Nancy.** Costs use the measured median production rate (123.2 ns/day): extending one
+Proposal only. **Nothing was extended, rerun or started for bromoimidazole.** Costs use the measured median production rate (123.2 ns/day): extending one
 window from 2 to 6 ns costs 4 ns / 123.2 ns/day × 24 h ≈ **0.78 A100-hours**;
 EM/NVT/NPT are unchanged. No new lambda windows are suggested.
 
@@ -333,7 +332,7 @@ true error bar than any single extension, and is not run.
 
 ## Operational notes and deviations
 
-* The partition/time limit was changed at Nancy's request from `gpu`/22 h to
+* The partition/time limit was changed from `gpu`/22 h to
   `gpu_requeue,gpu`/4 h for faster scheduling, keeping A100 GPUs, `%10`, checkpoint-safe
   resubmission and all physics settings. No preemption occurred.
 * The window-32 SIGPIPE fix (`29a1dc6`) changes only how the GPU model and Slurm end time

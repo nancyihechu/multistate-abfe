@@ -15,7 +15,7 @@
 # Exit codes: 0 = window complete; 75 = out of wall time, resubmit to continue;
 # anything else = a real failure (also leaves lambda.NN/FAILED).
 #
-# Wall time is Nancy's choice and deliberately generous; it is not a measurement.
+# Wall time is deliberately generous; it is not a measurement.
 #
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:A100:1

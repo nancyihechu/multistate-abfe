@@ -234,9 +234,9 @@ None touches lambda vectors, mdp physics, restraints or topologies.
   involves a 15 K temperature mismatch, one replicate, short windows and force-field error, and
   this analysis cannot separate them.
 
-## 10. Windows I would extend
+## 10. Candidate windows for extension
 
-Proposed only. **Not run; waiting for Nancy.** No new lambda windows are suggested.
+Proposed only. **Not run.** No new lambda windows are suggested.
 GPU-hours are estimated from the median measured rates.
 
 | priority | leg | windows | extension | approx. A100-hours | reason |

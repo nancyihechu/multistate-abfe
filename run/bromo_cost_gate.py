@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 LIMIT_GPUH = 140.0
-WATER_NSDAY = 457.0          # measured pilot water rate (bromo prompt table)
+WATER_NSDAY = 457.0          # measured pilot water rate (pilot production report)
 WATER_EQUIL_GPUH_PER_LEG = 1.1  # measured pilot equilibration per 20 windows
 COMPLEX_EQUIL_GPUH_PER_LEG = 7.24  # measured phenol equilibration per 34 windows
 

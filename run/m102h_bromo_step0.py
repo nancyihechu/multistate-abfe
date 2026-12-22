@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Step 0 preflight for 4-bromoimidazole in T4L L99A/M102H (His102=HIE).
 
-No GPU dynamics. Implements the three Python checks of Step 0 in
-docs/OPENCODE_M102H_BROMOIMIDAZOLE_PRODUCTION.md:
+No GPU dynamics. Implements the three Python checks of Step 0, reported in
+docs/M102H_BROMO_STEP0_PREFLIGHT.md:
 
 1. Crystal-water bridge check on the raw 00_structures/4I7P.pdb, for both
    chains A and B: every HOH oxygen within 3.5 A of a ligand N/Br and within

@@ -1,8 +1,8 @@
 # M102H 4-bromoimidazole production: Step 0 preflight
 
 Commit `e90d633`, 2026-12-17. No GPU time used; no
-production submitted. Step 0 of
-`docs/OPENCODE_M102H_BROMOIMIDAZOLE_PRODUCTION.md`, run with:
+production submitted. Step 0 (preflight) of the 4-bromoimidazole production
+plan (results in `docs/M102H_BROMO_PRODUCTION_REPORT.md`), run with:
 
 ```bash
 envs/abfe-setup/bin/python run/m102h_bromo_step0.py      # items 1, 2, 4
@@ -48,7 +48,7 @@ phi_C = L1-P1-P2-P3). Across all 1001 frames the recomputed means match
 the stored `reference_geometry` to 0.01 A (r), <= 0.25 deg (angles; the
 largest is T5(i) theta_B 101.81 vs 102.06 stored) and <= 0.001 deg
 (dihedrals), confirming atom order and dihedral sign convention. Frame
-membership uses the stored means and SDs unchanged, as the prompt requires.
+membership uses the stored means and SDs unchanged, as planned.
 RMSD is ligand heavy-atom RMSD after protein C-alpha Kabsch fit.
 
 Own pose reference is each leg's `05_restraints_<tag>/ClosestRestraintFrame.gro`
@@ -71,7 +71,7 @@ to T5(i) 2.89 A. The written T5(i) .gro is 3.36 A from its crystal-start
 Why not the last frame: T5(i) last frame is 2.72 A from its own reference
 and phi_B = -2.09 sigma, phi_C = -2.14 sigma; T5(ii) last frame is 1.65 A
 from its own reference (2.26 A from its rotated start), phi_B = -3.65
-sigma. Both are mid-excursion, as the prompt warned.
+sigma. Both are mid-excursion, as expected.
 
 ## 3. grompp `prod.00` and last production window, `-maxwarn 0`
 
