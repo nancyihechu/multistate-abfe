@@ -39,12 +39,12 @@ def phase(row: dict) -> str:
     return "vdw"
 
 
-def read_manifest(render_dir: Path) -> list[dict]:
+def read_manifest(render_dir: Path, png_dir: str = "png") -> list[dict]:
     rows = list(csv.DictReader((render_dir / "manifest.csv").open()))
     if not rows:
         raise ValueError("manifest.csv is empty")
     rows.sort(key=lambda r: (int(r["window"]), int(r["frame_in_window"])))
-    missing = [r["png"] for r in rows if not (render_dir / "png" / r["png"]).is_file()]
+    missing = [r["png"] for r in rows if not (render_dir / png_dir / r["png"]).is_file()]
     if missing:
         raise FileNotFoundError(f"{len(missing)} rendered frames missing, e.g. {missing[:3]}")
     return rows
@@ -140,6 +140,47 @@ def quantize_all(frames, colours):
     return [f.quantize(palette=pal_img, dither=Image.Dither.NONE) for f in frames]
 
 
+def write_mp4(frames, path: Path, frame_ms: int, hold_ms: int) -> None:
+    """Full-colour H.264 MP4 (no palette), same frames and labels as the GIF.
+
+    The first and last frames are held by repeating them; nothing is interpolated.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("ffmpeg") is None:
+        raise SystemExit("ffmpeg not found; install it (conda-forge ffmpeg)")
+    hold = max(1, round(hold_ms / frame_ms))
+    seq = [frames[0]] * hold + frames[1:-1] + [frames[-1]] * hold
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, f in enumerate(seq):
+            f.save(Path(tmp) / f"{i:05d}.png")
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-framerate",
+                f"{1000 / frame_ms:.4f}",
+                "-i",
+                str(Path(tmp) / "%05d.png"),
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-crf",
+                "18",
+                str(path),
+            ],
+            check=True,
+        )
+
+
 def build(
     render_dir: Path,
     out: Path,
@@ -151,8 +192,10 @@ def build(
     max_mb=5.0,
     allow_large=False,
     frames_per_window=None,
+    png_dir="png",
+    mp4=None,
 ) -> float:
-    rows = read_manifest(render_dir)
+    rows = read_manifest(render_dir, png_dir)
     if frames_per_window is not None:
         n_per = {}
         for r in rows:
@@ -161,7 +204,11 @@ def build(
         rows = [
             r for r in rows if int(r["frame_in_window"]) >= n_per[r["window"]] - frames_per_window
         ]
-    frames = [compose(Image.open(render_dir / "png" / r["png"]), r, width, crop) for r in rows]
+    frames = [compose(Image.open(render_dir / png_dir / r["png"]), r, width, crop) for r in rows]
+    if mp4 is not None:
+        write_mp4(frames, Path(mp4), frame_ms, hold_ms)
+    if out is None:
+        return 0.0
     q = quantize_all(frames, colours)
     durations = [frame_ms] * len(q)
     durations[0] = durations[-1] = hold_ms
@@ -209,12 +256,15 @@ def main(argv=None):
         default=None,
         help="use only the last K rendered frames of each window (default: all)",
     )
+    p.add_argument("--png-dir", default="png", help="subfolder of render_dir holding the PNGs")
+    p.add_argument("--mp4", type=Path, default=None, help="also write a full-colour MP4 here")
+    p.add_argument("--no-gif", action="store_true", help="write only the MP4")
     p.add_argument("--max-mb", type=float, default=5.0)
     p.add_argument("--allow-large", action="store_true")
     a = p.parse_args(argv)
     mb = build(
         a.render_dir,
-        a.out,
+        None if a.no_gif else a.out,
         a.width,
         a.frame_ms,
         a.hold_ms,
@@ -223,8 +273,13 @@ def main(argv=None):
         a.max_mb,
         a.allow_large,
         a.frames_per_window,
+        a.png_dir,
+        a.mp4,
     )
-    print(f"wrote {a.out} ({mb:.2f} MB)")
+    if not a.no_gif:
+        print(f"wrote {a.out} ({mb:.2f} MB)")
+    if a.mp4:
+        print(f"wrote {a.mp4} ({a.mp4.stat().st_size / 1e6:.2f} MB)")
 
 
 if __name__ == "__main__":

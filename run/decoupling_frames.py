@@ -295,6 +295,92 @@ def ligand_colours(coul_lambda):
     }
 
 
+STYLES = {
+    # Flat, outlined look of the first cut (README GIF, b5a84a7).
+    "cartoon": {
+        "ray_trace_mode": 1,
+        "ray_trace_color": "grey30",
+        "ray_shadows": 0,
+        "cartoon_transparency": 0.65,
+        "specular": 0.2,
+        "fog_start": 0.55,
+    },
+    # Cut-away molecular surface of the pocket, ray traced with shadows and soft
+    # lighting. PyMOL's ambient_occlusion_mode affects only OpenGL drawing, not
+    # ray tracing, so depth here comes from shadows, two lights and depth cue.
+    "surface": {
+        "ray_trace_mode": 0,
+        "ray_shadows": 1,
+        "light_count": 3,
+        "ambient": 0.28,
+        "direct": 0.55,
+        "reflect": 0.35,
+        "specular": 0.25,
+        "shininess": 30,
+        "surface_quality": 2,
+        "surface_color": "grey90",
+        "ray_interior_color": "grey55",
+        "fog_start": 0.6,
+    },
+}
+
+
+def _setup_scene(row, out, style):
+    from pymol import cmd
+
+    cmd.delete("all")
+    cmd.load(str(out / "frames" / row["pdb"]), "f")
+    cmd.remove("hydro and not resn LIG")
+    cmd.hide("everything")
+    if style == "surface":
+        cmd.show("surface", "f and polymer")
+    else:
+        cmd.show("cartoon", "f and polymer")
+        cmd.color("grey80", "f and polymer")
+    cmd.show("sticks", "f and resi 102 and polymer and not name N+C+O")
+    cmd.color("grey50", "f and resi 102 and elem C")
+    cmd.color("slate", "f and resi 102 and elem N")
+
+    cmd.create("lig", "f and resn LIG")
+    cmd.show("sticks", "lig")
+    for el, rgb in ligand_colours(float(row["coul_lambda"])).items():
+        cmd.set_color(f"lig_{el}", list(rgb))
+        cmd.color(f"lig_{el}", f"lig and elem {el}")
+    # Opacity follows vdW coupling. The decoupled ligand is still present and
+    # restrained (it just no longer interacts), so it never disappears fully.
+    cmd.set("stick_transparency", 0.8 * float(row["vdw_lambda"]), "lig")
+
+    cmd.show("spheres", "f and resn WAT+SOL+HOH and name O+OW")
+    cmd.color("lightblue", "f and resn WAT+SOL+HOH and name O+OW")
+    cmd.set("sphere_transparency", 0.35 if style == "cartoon" else 0.0, "f")
+    cmd.color("marine", "f and b > 1.5")  # site waters, counted in extract
+
+    bonded = float(row["bonded_lambda"])
+    if bonded > 0:
+        cmd.distance("spring", "lig and b > 0.5", "f and polymer and b > 0.5")
+        cmd.hide("labels", "spring")
+        cmd.set("dash_radius", 0.02 + 0.06 * bonded, "spring")
+
+
+def _camera(args):
+    """One fixed camera for every frame and every shard, from window 00 frame 0."""
+    from pymol import cmd
+
+    focus = "lig or (f and resi 102 and polymer)"
+    cmd.orient(focus)
+    cmd.zoom(focus, args.zoom_buffer)
+    cmd.clip("slab", args.slab, "lig")
+    view = list(cmd.get_view())
+    if args.style == "surface":
+        # Cut-away: the near clipping plane sits --front-cut A in front of the
+        # ligand centre (the view origin), so the cavity wall between the camera
+        # and the ligand is removed and the pocket interior is visible.
+        dist = -view[11]
+        view[15] = dist - args.front_cut
+        view[16] = dist + args.slab / 2
+    return view
+
+
 def render(args):
     import pymol
     from pymol import cmd
@@ -302,68 +388,38 @@ def render(args):
     pymol.finish_launching(["pymol", "-cq"])
     out = args.out
     rows = list(csv.DictReader((out / "manifest.csv").open()))
-    (out / "png").mkdir(exist_ok=True)
+    rows.sort(key=lambda r: (int(r["window"]), int(r["frame_in_window"])))
+    png_dir = out / args.png_dir
+    png_dir.mkdir(exist_ok=True)
 
     cmd.bg_color("white")
-    for k, v in {
+    common = {
         "ray_opaque_background": 1,
-        "ray_shadows": 0,
-        "ray_trace_mode": 1,
-        "ray_trace_color": "grey30",
         "antialias": 2,
-        "cartoon_transparency": 0.65,
         "stick_radius": 0.22,
         "sphere_scale": 0.32,
         "dash_gap": 0.25,
         "dash_color": "magenta",
-        "specular": 0.2,
         "depth_cue": 1,
-        "fog_start": 0.55,
-    }.items():
+    }
+    for k, v in {**common, **STYLES[args.style]}.items():
         cmd.set(k, v)
+    if args.threads:
+        cmd.set("max_threads", args.threads)
 
-    view = None
-    for row in rows:
-        cmd.delete("all")
-        cmd.load(str(out / "frames" / row["pdb"]), "f")
-        cmd.remove("hydro and not resn LIG")
-        cmd.hide("everything")
-        cmd.show("cartoon", "f and polymer")
-        cmd.color("grey80", "f and polymer")
-        cmd.show("sticks", "f and resi 102 and polymer and not name N+C+O")
-        cmd.color("grey50", "f and resi 102 and elem C")
-        cmd.color("slate", "f and resi 102 and elem N")
-
-        cmd.create("lig", "f and resn LIG")
-        cmd.show("sticks", "lig")
-        cols = ligand_colours(float(row["coul_lambda"]))
-        for el, rgb in cols.items():
-            cmd.set_color(f"lig_{el}", list(rgb))
-            cmd.color(f"lig_{el}", f"lig and elem {el}")
-        # Opacity follows vdW coupling. The decoupled ligand is still present and
-        # restrained (it just no longer interacts), so it never disappears fully.
-        cmd.set("stick_transparency", 0.8 * float(row["vdw_lambda"]), "lig")
-
-        cmd.show("spheres", "f and resn WAT+SOL+HOH and name O+OW")
-        cmd.color("lightblue", "f and resn WAT+SOL+HOH and name O+OW")
-        cmd.set("sphere_transparency", 0.35, "f")
-        cmd.color("marine", "f and b > 1.5")  # site waters, counted in extract
-
-        bonded = float(row["bonded_lambda"])
-        if bonded > 0:
-            cmd.distance("spring", "lig and b > 0.5", "f and polymer and b > 0.5")
-            cmd.hide("labels", "spring")
-            cmd.set("dash_radius", 0.02 + 0.06 * bonded, "spring")
-
-        if view is None:
-            cmd.orient("lig or (f and resi 102 and polymer)")
-            cmd.zoom("lig or (f and resi 102 and polymer)", args.zoom_buffer)
-            cmd.clip("slab", args.slab, "lig")
-            view = cmd.get_view()
+    _setup_scene(rows[0], out, args.style)
+    view = _camera(args)
+    i, n = (int(x) for x in args.shard.split("/"))
+    if i == 0:
+        (png_dir / "view.txt").write_text(repr(view) + "\n")
+    for row in rows[i::n]:
+        target = png_dir / row["png"]
+        if target.exists() and args.skip_existing:
+            continue
+        _setup_scene(row, out, args.style)
         cmd.set_view(view)
-        cmd.png(str(out / "png" / row["png"]), width=args.width, height=args.height, dpi=150, ray=1)
-        print("rendered", row["png"])
-    (out / "view.txt").write_text(repr(view) + "\n")
+        cmd.png(str(target), width=args.width, height=args.height, dpi=150, ray=1)
+        print("rendered", target.name, flush=True)
 
 
 def main(argv=None):
@@ -392,6 +448,12 @@ def main(argv=None):
     r.add_argument("--height", type=int, default=1080)
     r.add_argument("--zoom-buffer", type=float, default=7.0)
     r.add_argument("--slab", type=float, default=22.0)
+    r.add_argument("--style", choices=sorted(STYLES), default="cartoon")
+    r.add_argument("--front-cut", type=float, default=2.5, help="surface style: near plane, A")
+    r.add_argument("--png-dir", default="png", help="output subfolder of --out")
+    r.add_argument("--shard", default="0/1", help="i/n: render rows i, i+n, ... (array jobs)")
+    r.add_argument("--threads", type=int, default=0, help="PyMOL ray-tracing threads")
+    r.add_argument("--skip-existing", action="store_true")
     args = p.parse_args(argv)
     extract(args) if args.cmd == "extract" else render(args)
 

@@ -111,3 +111,11 @@ def test_greys_stay_grey(tmp_path):
     q = dg.quantize_all(frames, 32)
     r, g, b = q[0].convert("RGB").getpixel((5, 5))
     assert r == g == b
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="needs ffmpeg")
+def test_mp4_written(tmp_path):
+    d = _render_dir(tmp_path)
+    mp4 = tmp_path / "out.mp4"
+    dg.build(d, None, width=360, mp4=mp4)
+    assert mp4.stat().st_size > 0
