@@ -90,7 +90,8 @@ ligands:
   # Neutral on purpose: the T4L stage tests the MD + MBAR pipeline, not the
   # charge correction or the multistate weighting.
   # -------------------------------------------------------------------------
-  # T4L_LIG1 = phenol, chosen by Nancy 2026-12-14 as the pilot ligand.
+  # T4L_LIG1 = phenol, the pilot ligand: crystal structure 1LI2 and an ITC dG
+  # from Boyce et al. 2009.
   # Phenol pKa ~10, so at the assay pH it is neutral; single state.
   - id: T4L_LIG1
     status: todo          # stays todo until dG_err_kcal is decided (none reported)
