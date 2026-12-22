@@ -59,6 +59,8 @@ __all__ = [
     "CombinedResult",
     "solution_offset_from_pka",
     "pka_err_to_offset_err",
+    "pka_error_source",
+    "offset_loading_matrix",
     "state_weights",
     "combine",
     "analytic_sigma",
@@ -109,6 +111,21 @@ class State:
     offset_source
         Free text provenance, e.g. ``"experimental pKa 8.3, Smith 2011"`` or
         ``"predicted, <tool> v1.2"`` or ``"reference"``. Must be non-empty.
+    offset_err_sources
+        Optional. *Where* the offset uncertainty comes from, as
+        ``((source_name, loading_kcal), ...)``. ``loading_kcal`` is how much
+        this offset moves, in kcal/mol, when that source moves by +1 sigma
+        (it can be negative). Two states that list the **same source name**
+        have correlated offset errors, and the error propagation treats them
+        as moving together. Use this whenever one measured or predicted pKa
+        feeds more than one offset (see :func:`pka_error_source`).
+
+        Leave empty for the old behaviour: the offset error is then a private
+        source of this state alone, named ``"<id>:offset"``, independent of
+        every other state.
+
+        If given, ``dG_sol_offset_err_kcal`` may be left at 0 and is filled
+        in as ``sqrt(sum(loading**2))``; if both are given they must agree.
     """
 
     id: str
@@ -118,10 +135,31 @@ class State:
     dG_sol_offset_err_kcal: float = 0.0
     kind: str = "protonation"
     offset_source: str = ""
+    offset_err_sources: tuple[tuple[str, float], ...] = ()
 
     def __post_init__(self) -> None:
         if self.dG_bind_err_kcal < 0 or self.dG_sol_offset_err_kcal < 0:
             raise ValueError(f"state {self.id}: uncertainties must be >= 0")
+        if self.offset_err_sources:
+            src = tuple((str(n), float(a)) for n, a in self.offset_err_sources)
+            names = [n for n, _ in src]
+            if any(not n.strip() for n in names) or len(set(names)) != len(names):
+                raise ValueError(
+                    f"state {self.id}: offset_err_sources names must be non-empty "
+                    f"and unique, got {names}"
+                )
+            if not all(np.isfinite(a) for _, a in src):
+                raise ValueError(f"state {self.id}: offset_err_sources loadings must be finite")
+            norm = float(np.sqrt(sum(a * a for _, a in src)))
+            object.__setattr__(self, "offset_err_sources", src)
+            if self.dG_sol_offset_err_kcal == 0.0:
+                object.__setattr__(self, "dG_sol_offset_err_kcal", norm)
+            elif not np.isclose(self.dG_sol_offset_err_kcal, norm, rtol=1e-9, atol=1e-12):
+                raise ValueError(
+                    f"state {self.id}: dG_sol_offset_err_kcal={self.dG_sol_offset_err_kcal} "
+                    f"disagrees with sqrt(sum(loading**2))={norm} from offset_err_sources. "
+                    "Give one or the other, or make them consistent."
+                )
         if not str(self.offset_source).strip():
             raise MissingProvenanceError(
                 f"state {self.id!r} has an empty offset_source. Record where "
@@ -129,6 +167,17 @@ class State:
                 f"QM level of theory, or 'reference' for the zero state). "
                 f"See config/states.yaml."
             )
+
+
+    def error_sources(self) -> dict[str, float]:
+        """Offset error loadings by source name, kcal/mol per 1 sigma of the source.
+
+        A state without explicit ``offset_err_sources`` gets one private
+        source, ``"<id>:offset"``, so that it is independent of all others.
+        """
+        if self.offset_err_sources:
+            return dict(self.offset_err_sources)
+        return {f"{self.id}:offset": float(self.dG_sol_offset_err_kcal)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -152,6 +201,9 @@ class CombinedResult:
     mc_p16_kcal: float | None = None
     mc_median_kcal: float | None = None
     mc_p84_kcal: float | None = None
+    #: Offset variance broken down by *independent* error source (e.g. one
+    #: entry per pKa). Always >= 0 and sums to ``var_from_offsets.sum()``.
+    var_from_offset_sources: dict = dataclasses.field(default_factory=dict)
 
     @property
     def sigma_mc_kcal(self) -> float | None:
@@ -250,6 +302,62 @@ def pka_err_to_offset_err(pKa_err: float, temperature_K: float) -> float:
     return LN10 * kT_kcal(temperature_K) * float(pKa_err)
 
 
+def pka_error_source(
+    name: str,
+    pKa_err: float,
+    temperature_K: float,
+    proton_delta: int = +1,
+) -> tuple[str, float]:
+    r"""One entry for :attr:`State.offset_err_sources`, from a pKa uncertainty.
+
+    The loading is the signed change in the offset from
+    :func:`solution_offset_from_pka` when the pKa goes up by one sigma:
+
+    .. math:: \frac{\partial G}{\partial pK_a}\,\sigma_{pK_a}
+              = -\,\delta_{H}\,\ln(10)\,k_BT\,\sigma_{pK_a}
+
+    Give the **same** ``name`` to every state whose offset uses this pKa, e.g.
+    two cation tautomers that both sit one pKa away from the neutral
+    reference, or every joint (ligand x protein) state built from one ligand
+    state. The sign matters when two states depend on one pKa in opposite
+    directions.
+
+    >>> n, a = pka_error_source("pKa_amine", 1.0, 300.0, proton_delta=+1)
+    >>> n, round(a, 4)
+    ('pKa_amine', -1.3727)
+    """
+    if pKa_err < 0:
+        raise ValueError("pKa_err must be >= 0")
+    if proton_delta not in (-1, +1):
+        raise ValueError(f"proton_delta must be -1 or +1, got {proton_delta}")
+    return str(name), -float(proton_delta) * LN10 * kT_kcal(temperature_K) * float(pKa_err)
+
+
+def offset_loading_matrix(states: Sequence[State]) -> tuple[tuple[str, ...], np.ndarray]:
+    r"""Collect every state's offset error sources into one loading matrix.
+
+    Returns ``(source_names, L)`` with ``L`` of shape ``(n_states, n_sources)``
+    and ``L[i, k]`` the kcal/mol shift of state *i*'s offset per +1 sigma of
+    source *k*. The sources are independent standard normals, so the offset
+    covariance is :math:`C = L L^{\mathsf T}`. Sources are ordered by first
+    appearance; for states with only private sources ``L`` is diagonal and
+    everything reduces to the independent-errors case.
+    """
+    names: list[str] = []
+    index: dict[str, int] = {}
+    rows = [s.error_sources() for s in states]
+    for r in rows:
+        for n in r:
+            if n not in index:
+                index[n] = len(names)
+                names.append(n)
+    L = np.zeros((len(states), len(names)))
+    for i, r in enumerate(rows):
+        for n, a in r.items():
+            L[i, index[n]] = a
+    return tuple(names), L
+
+
 def state_weights(offsets_kcal: Sequence[float], temperature_K: float) -> np.ndarray:
     r"""Boltzmann weights from relative solution (or apo) free energies.
 
@@ -322,7 +430,8 @@ def analytic_sigma(
     p_bound: np.ndarray,
     w_solution: np.ndarray,
     dG_err_kcal: Sequence[float],
-    offset_err_kcal: Sequence[float],
+    offset_err_kcal: Sequence[float] | None,
+    offset_loadings: np.ndarray | None = None,
 ) -> tuple[float, np.ndarray, np.ndarray]:
     r"""First-order (delta-method) uncertainty on :math:`\Delta G^{\rm eff}`.
 
@@ -348,41 +457,90 @@ def analytic_sigma(
     get one without the other.
 
     Assumes the per-state ABFEs are independent (separate simulations, so this
-    is fair) and that the offset errors are independent of each other and of the
-    ABFEs. The reference state has offset error 0 by construction and so drops
-    out of the second sum.
+    is fair) and independent of the offsets.
+
+    **Correlated offsets.** Offset errors are often *not* independent: one pKa
+    can feed several offsets (two tautomers of one cation, or every joint
+    ligand x protein state built from one ligand state). Pass
+    ``offset_loadings`` (shape ``(n_states, n_sources)``, from
+    :func:`offset_loading_matrix`) and the offset variance becomes
+
+    .. math:: \sigma^2_{\rm off} = d^{\mathsf T} C\, d
+              = \sum_k \Big(\sum_i d_i L_{ik}\Big)^2,
+              \qquad d_i = p_i - w_i,\; C = L L^{\mathsf T}
+
+    i.e. for each source, add up its effect on every state *first* and square
+    afterwards. With ``offset_err_kcal`` only (``offset_loadings=None``) each
+    state is its own source and this reduces to the old diagonal formula.
 
     Returns
     -------
     (sigma, var_from_dG, var_from_offsets)
         ``sigma`` is the total 1-sigma; the two arrays are the per-state
-        variance contributions, which is what the figures break down.
+        variance contributions, which is what the figures break down. With
+        correlated offsets the per-state offset share is
+        :math:`d_i (C d)_i`: it still sums to the total, but an individual
+        entry can be negative (a state whose error is cancelled by a partner
+        state sharing the same source). Use the per-source breakdown in
+        :class:`CombinedResult` for a decomposition that is always >= 0.
     """
     p = np.asarray(p_bound, dtype=float)
     w = np.asarray(w_solution, dtype=float)
     s_dG = np.atleast_1d(np.asarray(dG_err_kcal, dtype=float))
-    s_g = np.atleast_1d(np.asarray(offset_err_kcal, dtype=float))
-    if not (p.shape == w.shape == s_dG.shape == s_g.shape):
+    L = _loadings(offset_err_kcal, offset_loadings, p.size)
+    if not (p.shape == w.shape == s_dG.shape) or L.shape[0] != p.size:
         raise ValueError("p_bound, w_solution and the two error arrays must have equal length")
 
+    d = p - w
     var_dG = (p**2) * (s_dG**2)
-    var_g = ((p - w) ** 2) * (s_g**2)
-    return float(np.sqrt(var_dG.sum() + var_g.sum())), var_dG, var_g
+    var_g = d * (L @ (L.T @ d))
+    var_total_g = float(np.sum((d @ L) ** 2))  # exact, >= 0, no cancellation noise
+    return float(np.sqrt(var_dG.sum() + var_total_g)), var_dG, var_g
+
+
+def _loadings(
+    offset_err_kcal: Sequence[float] | None,
+    offset_loadings: np.ndarray | None,
+    n: int,
+) -> np.ndarray:
+    """Return the (n_states, n_sources) loading matrix from either input form."""
+    if offset_loadings is not None:
+        L = np.asarray(offset_loadings, dtype=float)
+        if L.ndim != 2 or L.shape[0] != n:
+            raise ValueError(f"offset_loadings must have shape ({n}, n_sources), got {L.shape}")
+        if offset_err_kcal is not None:
+            s_g = np.atleast_1d(np.asarray(offset_err_kcal, dtype=float))
+            if s_g.shape != (n,) or not np.allclose(s_g, np.sqrt((L**2).sum(axis=1))):
+                raise ValueError(
+                    "offset_err_kcal disagrees with the row norms of offset_loadings; "
+                    "pass offset_err_kcal=None when giving loadings"
+                )
+        return L
+    if offset_err_kcal is None:
+        raise ValueError("give offset_err_kcal or offset_loadings")
+    s_g = np.atleast_1d(np.asarray(offset_err_kcal, dtype=float))
+    if s_g.shape != (n,):
+        raise ValueError("p_bound, w_solution and the two error arrays must have equal length")
+    return np.diag(s_g)
 
 
 def monte_carlo_interval(
     dG_bind_kcal: Sequence[float],
     dG_err_kcal: Sequence[float],
     offsets_kcal: Sequence[float],
-    offset_err_kcal: Sequence[float],
+    offset_err_kcal: Sequence[float] | None,
     temperature_K: float,
     n_samples: int = 20_000,
     seed: int | None = 20251212,
+    offset_loadings: np.ndarray | None = None,
 ) -> tuple[float, float, float, np.ndarray]:
     r"""Monte Carlo uncertainty on :math:`\Delta G^{\rm eff}`.
 
     Draw each :math:`\Delta G_i \sim \mathcal{N}(\Delta G_i, \sigma_i)` and each
-    offset from its own normal, recombine, repeat. Report the 16th, 50th and
+    offset error *source* from its own normal, recombine, repeat. Without
+    ``offset_loadings`` every offset is its own source. With them, one draw of
+    a shared pKa moves every offset that depends on it, in the same sample --
+    which is what keeps correlated states correlated. Report the 16th, 50th and
     84th percentiles -- the quantiles that would be
     :math:`\mu - \sigma, \mu, \mu + \sigma` if the result were Gaussian.
 
@@ -431,16 +589,20 @@ def monte_carlo_interval(
     dG0 = check_kcal_magnitude(dG_bind_kcal, "dG_bind_kcal")
     g0 = check_kcal_magnitude(offsets_kcal, "dG_sol_offset_kcal")
     s_dG = np.atleast_1d(np.asarray(dG_err_kcal, dtype=float))
-    s_g = np.atleast_1d(np.asarray(offset_err_kcal, dtype=float))
     n = dG0.size
-    if not (g0.size == s_dG.size == s_g.size == n):
+    if offset_loadings is None and offset_err_kcal is not None:
+        if np.atleast_1d(np.asarray(offset_err_kcal)).size != n:
+            raise ValueError("all four per-state arrays must have equal length")
+    if not (g0.size == s_dG.size == n):
         raise ValueError("all four per-state arrays must have equal length")
+    L = _loadings(offset_err_kcal, offset_loadings, n)
     if n_samples < 1:
         raise ValueError("n_samples must be >= 1")
 
     beta = 1.0 / kT_kcal(temperature_K)
     dG = dG0 + rng.normal(0.0, 1.0, size=(n_samples, n)) * s_dG
-    g = g0 + rng.normal(0.0, 1.0, size=(n_samples, n)) * s_g
+    # With a diagonal L this is bit-for-bit the old independent draw.
+    g = g0 + rng.normal(0.0, 1.0, size=(n_samples, L.shape[1])) @ L.T
 
     # Vectorised log-sum-exp over states, per sample.
     xw = -beta * g
@@ -501,7 +663,6 @@ def combine_states(
     dG = np.array([s.dG_bind_kcal for s in states], dtype=float)
     s_dG = np.array([s.dG_bind_err_kcal for s in states], dtype=float)
     g = np.array([s.dG_sol_offset_kcal for s in states], dtype=float)
-    s_g = np.array([s.dG_sol_offset_err_kcal for s in states], dtype=float)
 
     if check_reference and len(states) > 1 and not np.any(g == 0.0):
         warnings.warn(
@@ -510,8 +671,13 @@ def combine_states(
             stacklevel=2,
         )
 
+    source_names, L = offset_loading_matrix(states)
+
     dG_eff, w, p = combine(dG, g, temperature_K)
-    sigma, var_dG, var_g = analytic_sigma(p, w, s_dG, s_g)
+    sigma, var_dG, var_g = analytic_sigma(p, w, s_dG, None, offset_loadings=L)
+    var_by_source = {
+        name: float(v) for name, v in zip(source_names, ((p - w) @ L) ** 2, strict=True)
+    }
 
     # Sanity check that must hold for any valid input. Cheap, so always on.
     if dG_eff < dG.min() - 1e-8:
@@ -524,7 +690,8 @@ def combine_states(
     mc = (None, None, None)
     if n_mc:
         p16, p50, p84, _ = monte_carlo_interval(
-            dG, s_dG, g, s_g, temperature_K, n_samples=n_mc, seed=seed
+            dG, s_dG, g, None, temperature_K, n_samples=n_mc, seed=seed,
+            offset_loadings=L,
         )
         mc = (p16, p50, p84)
 
@@ -540,6 +707,7 @@ def combine_states(
         mc_p16_kcal=mc[0],
         mc_median_kcal=mc[1],
         mc_p84_kcal=mc[2],
+        var_from_offset_sources=var_by_source,
     )
 
 
@@ -573,6 +741,14 @@ def join_states(
     the two ABFEs bracket the truth. This is the weakest link in the repo and
     the limitations section says so.
 
+    **Error correlations.** Every joint state ``i|j`` inherits the ligand
+    state's error sources *and* the protein state's error sources, by name.
+    So ``cation|Asp32H`` and ``cation|Asp228H`` share the cation's pKa
+    source and their offsets move together, as they physically must: there
+    is only one cation pKa. Treating them as independent (the old
+    behaviour) overstates or understates the error depending on the signs
+    of :math:`p - w`, and can report a non-zero sigma where the true one is 0.
+
     Parameters
     ----------
     dG_bind_grid_kcal, dG_bind_err_grid_kcal
@@ -590,18 +766,20 @@ def join_states(
     joint: list[State] = []
     for i, ls in enumerate(ligand_states):
         for j, ps in enumerate(protein_states):
+            # Shared sources keep their names, so combine_states sees that
+            # e.g. every "cation|*" state uses the same cation pKa draw.
+            sources: dict[str, float] = {}
+            for name, a in [*ls.error_sources().items(), *ps.error_sources().items()]:
+                sources[name] = sources.get(name, 0.0) + a
             joint.append(
                 State(
                     id=f"{ls.id}|{ps.id}",
                     dG_bind_kcal=float(dG[i, j]),
                     dG_bind_err_kcal=float(err[i, j]),
                     dG_sol_offset_kcal=ls.dG_sol_offset_kcal + ps.dG_sol_offset_kcal,
-                    # Independent sources, so variances add.
-                    dG_sol_offset_err_kcal=float(
-                        np.hypot(ls.dG_sol_offset_err_kcal, ps.dG_sol_offset_err_kcal)
-                    ),
                     kind="joint",
                     offset_source=f"ligand: {ls.offset_source}; protein(apo): {ps.offset_source}",
+                    offset_err_sources=tuple(sources.items()),
                 )
             )
     return joint

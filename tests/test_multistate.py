@@ -20,7 +20,9 @@ from analysis.multistate import (
     join_states,
     monte_carlo_interval,
     naive_single_state,
+    offset_loading_matrix,
     pka_err_to_offset_err,
+    pka_error_source,
     solution_offset_from_pka,
     state_weights,
 )
@@ -657,3 +659,136 @@ def test_temperature_enters_only_through_kT():
 def test_zero_temperature_rejected():
     with pytest.raises(ValueError):
         combine([-9.0], [0.0], 0.0)
+
+
+# ==========================================================================
+# Correlated offset errors: one pKa feeding several offsets
+# ==========================================================================
+
+
+def _protein_only_binding_grid():
+    """Ligand x protein grid where binding depends ONLY on the protein state.
+
+    Then the ligand populations are not reweighted by binding (p_i = w_i for
+    the ligand marginal), so the ligand pKa cannot change dG_eff at all.
+    The true uncertainty from the ligand pKa is exactly 0.
+    """
+    lig = [
+        mk("neutral", 0.0, offset=0.0, offset_source="reference"),
+        mk("cation", 0.0, offset=-1.24, offset_err=0.96, offset_source="pKa 8.3"),
+    ]
+    prot = [
+        mk("AspA", 0.0, offset=0.0, offset_source="reference", kind="sidechain"),
+        mk("AspB", 0.0, offset=0.9, offset_source="apo, exact", kind="sidechain"),
+    ]
+    grid = np.array([[-8.0, -10.0], [-8.0, -10.0]])
+    return lig, prot, grid
+
+
+def test_shared_ligand_pka_has_zero_sigma_when_truth_is_zero():
+    lig, prot, grid = _protein_only_binding_grid()
+    joint = join_states(lig, prot, grid, np.zeros((2, 2)))
+    r = combine_states(joint, T, n_mc=20_000)
+    assert r.sigma_analytic_kcal == pytest.approx(0.0, abs=1e-12)
+    assert r.sigma_mc_kcal == pytest.approx(0.0, abs=1e-9)
+    # The per-state shares cancel in pairs; the per-source view is clean.
+    assert r.var_from_offsets.sum() == pytest.approx(0.0, abs=1e-12)
+    assert r.var_from_offset_sources["cation:offset"] == pytest.approx(0.0, abs=1e-24)
+
+
+def test_treating_the_shared_pka_as_independent_is_wrong():
+    """Pin the old bug: independent treatment reports a large non-zero sigma."""
+    lig, prot, grid = _protein_only_binding_grid()
+    joint = join_states(lig, prot, grid, np.zeros((2, 2)))
+    g = [s.dG_sol_offset_kcal for s in joint]
+    s_g = [s.dG_sol_offset_err_kcal for s in joint]
+    _, w, p = combine(grid.ravel(), g, T)
+    wrong, _, _ = analytic_sigma(p, w, np.zeros(4), s_g)  # independent, diagonal
+    assert wrong > 0.5  # ~0.83 kcal/mol of pure artefact
+
+
+def test_shared_protein_offset_has_zero_sigma_when_truth_is_zero():
+    """Mirror case: binding depends only on the ligand, apo offset is uncertain."""
+    lig = [mk("L0", 0.0, offset=0.0, offset_source="reference"),
+           mk("L1", 0.0, offset=0.5, offset_source="exact")]
+    prot = [mk("P0", 0.0, offset=0.0, offset_source="reference", kind="sidechain"),
+            mk("P1", 0.0, offset=0.3, offset_err=1.2, offset_source="apo", kind="sidechain")]
+    grid = np.array([[-7.0, -7.0], [-11.0, -11.0]])
+    r = combine_states(join_states(lig, prot, grid, np.zeros((2, 2))), T, n_mc=5_000)
+    assert r.sigma_analytic_kcal == pytest.approx(0.0, abs=1e-12)
+    assert r.sigma_mc_kcal == pytest.approx(0.0, abs=1e-9)
+
+
+def test_join_states_carries_shared_source_names():
+    lig, prot, grid = _protein_only_binding_grid()
+    joint = join_states(lig, prot, grid, np.zeros((2, 2)))
+    names, L = offset_loading_matrix(joint)
+    k = names.index("cation:offset")
+    # Both cation|* joint states load on the same cation pKa column.
+    assert L[:, k] == pytest.approx([0.0, 0.0, 0.96, 0.96])
+
+
+def _one_pka_two_offsets(pKa, sigma_pKa):
+    """Neutral reference + two cation tautomers that share ONE pKa.
+
+    Tautomer B2 sits a fixed 0.4 kcal/mol above B1 (that gap is treated as
+    exact); both inherit the same pKa, so their offsets move together.
+    """
+    src = pka_error_source("pKa_amine", sigma_pKa, T, proton_delta=+1)
+    off = solution_offset_from_pka(pKa, 7.4, T, proton_delta=+1)
+    return [
+        mk("N", -7.0, offset=0.0, offset_source="reference"),
+        mk("B1", -10.0, offset=off, offset_source="pKa", offset_err_sources=(src,)),
+        mk("B2", -8.5, offset=off + 0.4, offset_source="pKa + taut.", offset_err_sources=(src,)),
+    ]
+
+
+def test_one_pka_two_offsets_matches_the_exact_derivative():
+    """Analytic sigma must equal |d dG_eff / d pKa| * sigma_pKa (finite difference)."""
+    pKa, s_pKa, h = 7.8, 0.7, 1e-5
+
+    def dg_eff(x):
+        st = _one_pka_two_offsets(x, s_pKa)
+        return combine([s.dG_bind_kcal for s in st], [s.dG_sol_offset_kcal for s in st], T)[0]
+
+    truth = abs(dg_eff(pKa + h) - dg_eff(pKa - h)) / (2 * h) * s_pKa
+    r = combine_states(_one_pka_two_offsets(pKa, s_pKa), T, n_mc=None)
+    assert r.sigma_analytic_kcal == pytest.approx(truth, rel=1e-6)
+    assert list(r.var_from_offset_sources) == ["N:offset", "pKa_amine"]
+
+
+def test_one_pka_two_offsets_mc_agrees_in_the_linear_regime():
+    states = _one_pka_two_offsets(7.8, 0.05)
+    r = combine_states(states, T, n_mc=40_000)
+    assert r.sigma_mc_kcal == pytest.approx(r.sigma_analytic_kcal, rel=0.03)
+
+
+def test_state_fills_offset_err_from_sources_and_checks_consistency():
+    s = mk("X", 0.0, offset=1.0, offset_err_sources=(("a", 0.3), ("b", -0.4)))
+    assert s.dG_sol_offset_err_kcal == pytest.approx(0.5)
+    assert s.error_sources() == {"a": 0.3, "b": -0.4}
+    with pytest.raises(ValueError, match="disagrees"):
+        mk("Y", 0.0, offset=1.0, offset_err=0.9, offset_err_sources=(("a", 0.5),))
+    with pytest.raises(ValueError, match="unique"):
+        mk("Z", 0.0, offset_err_sources=(("a", 0.1), ("a", 0.2)))
+
+
+def test_pka_error_source_sign_and_size():
+    name, a = pka_error_source("p", 1.0, T, proton_delta=+1)
+    # Raising the pKa stabilises the protonated state: its offset goes DOWN.
+    assert a == pytest.approx(-pka_err_to_offset_err(1.0, T))
+    assert pka_error_source("p", 1.0, T, proton_delta=-1)[1] == pytest.approx(-a)
+
+
+def test_independent_states_are_unchanged_by_the_covariance_path():
+    """No shared sources -> identical numbers to the old diagonal code path."""
+    dG, errs = [-9.0, -10.5, -8.0], [0.3, 0.4, 0.2]
+    offs, offerr = [0.0, 0.8, -0.3], [0.0, 0.9, 0.5]
+    states = [mk(f"S{i}", dG[i], errs[i], offs[i], offerr[i]) for i in range(3)]
+    r = combine_states(states, T, n_mc=5_000, seed=11)
+    _, w, p = combine(dG, offs, T)
+    old_sigma, _, old_var_off = analytic_sigma(p, w, errs, offerr)
+    assert r.sigma_analytic_kcal == pytest.approx(old_sigma, rel=1e-12)
+    assert np.allclose(r.var_from_offsets, old_var_off)
+    old_mc = monte_carlo_interval(dG, errs, offs, offerr, T, n_samples=5_000, seed=11)[:3]
+    assert (r.mc_p16_kcal, r.mc_median_kcal, r.mc_p84_kcal) == pytest.approx(old_mc, rel=1e-12)
