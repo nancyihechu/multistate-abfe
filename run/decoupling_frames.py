@@ -235,8 +235,8 @@ def extract(args):
     write_csv(out / "manifest.csv", manifest)
     meta = {
         "leg": args.leg,
-        "root": str(args.root),
-        "restraints": str(args.restraints),
+        "root": f"$DATA/{args.root.name}",
+        "restraints": f"$DATA/{args.restraints.parent.name}/{args.restraints.name}",
         "site_centre_A": [round(float(x), 3) for x in centre],
         "site_radius_A": args.site_radius,
         "overlap_cutoff_A": args.overlap_cutoff,

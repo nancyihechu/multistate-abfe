@@ -111,6 +111,35 @@ def compose(img: Image.Image, row: dict, width: int, crop: tuple | None) -> Imag
     return canvas
 
 
+FIXED_COLOURS = (
+    [(v, v, v) for v in range(0, 256, 16)]
+    + [(255, 255, 255), (30, 30, 30), (40, 80, 160), (110, 110, 110), (20, 20, 20)]
+    + list(PHASE_COLOURS.values())
+    + [(173, 216, 230), (26, 51, 230), (242, 166, 51), (48, 79, 247), (166, 41, 41)]
+)
+
+
+def quantize_all(frames, colours):
+    """One palette for the whole loop (no flicker), built from EVERY frame.
+
+    Exact greys, text and phase-strip colours are reserved, so grey protein and
+    labels cannot be pulled towards a tinted cluster colour when the palette is
+    small. No dithering: dithering noise inflates GIF size.
+    """
+    n_free = max(8, colours - len(FIXED_COLOURS))
+    thumbs = [f.resize((f.width // 2, f.height // 2)) for f in frames]
+    strip = Image.new("RGB", (thumbs[0].width, thumbs[0].height * len(thumbs)))
+    for i, t in enumerate(thumbs):
+        strip.paste(t, (0, i * t.height))
+    learnt = strip.quantize(colors=n_free, method=Image.Quantize.MEDIANCUT)
+    pal = learnt.getpalette()[: 3 * n_free]
+    for c in FIXED_COLOURS:
+        pal.extend(c)
+    pal_img = Image.new("P", (1, 1))
+    pal_img.putpalette(pal + [0] * (768 - len(pal)))
+    return [f.quantize(palette=pal_img, dither=Image.Dither.NONE) for f in frames]
+
+
 def build(
     render_dir: Path,
     out: Path,
@@ -121,16 +150,19 @@ def build(
     crop=None,
     max_mb=5.0,
     allow_large=False,
+    frames_per_window=None,
 ) -> float:
     rows = read_manifest(render_dir)
+    if frames_per_window is not None:
+        n_per = {}
+        for r in rows:
+            n_per[r["window"]] = max(n_per.get(r["window"], 0), int(r["frame_in_window"]) + 1)
+        # Keep the LAST k saved frames of each window (subsetting, never resampling).
+        rows = [
+            r for r in rows if int(r["frame_in_window"]) >= n_per[r["window"]] - frames_per_window
+        ]
     frames = [compose(Image.open(render_dir / "png" / r["png"]), r, width, crop) for r in rows]
-    # One palette for the whole loop, so colours do not flicker between frames.
-    sample = frames[:: max(1, len(frames) // 12)]
-    strip = Image.new("RGB", (frames[0].width, frames[0].height * len(sample)))
-    for i, f in enumerate(sample):
-        strip.paste(f, (0, i * f.height))
-    pal = strip.quantize(colors=colours, method=Image.MEDIANCUT)
-    q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
+    q = quantize_all(frames, colours)
     durations = [frame_ms] * len(q)
     durations[0] = durations[-1] = hold_ms
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +180,7 @@ def build(
         out.unlink()
         raise SystemExit(
             f"GIF is {mb:.2f} MB > {max_mb} MB; try --colours 64, --width 640, "
-            "a tighter --crop or fewer frames per window"
+            "a tighter --crop or --frames-per-window 2"
         )
     return mb
 
@@ -171,6 +203,12 @@ def main(argv=None):
         default=None,
         help="crop box in rendered-PNG pixels, applied before resizing",
     )
+    p.add_argument(
+        "--frames-per-window",
+        type=int,
+        default=None,
+        help="use only the last K rendered frames of each window (default: all)",
+    )
     p.add_argument("--max-mb", type=float, default=5.0)
     p.add_argument("--allow-large", action="store_true")
     a = p.parse_args(argv)
@@ -184,6 +222,7 @@ def main(argv=None):
         tuple(a.crop) if a.crop else None,
         a.max_mb,
         a.allow_large,
+        a.frames_per_window,
     )
     print(f"wrote {a.out} ({mb:.2f} MB)")
 

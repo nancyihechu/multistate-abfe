@@ -1,7 +1,7 @@
 {
   "leg": "T4_complex",
-  "root": "/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h/07_prod_bromo",
-  "restraints": "/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h/05_restraints_T4/restraints.json",
+  "root": "$DATA/07_prod_bromo",
+  "restraints": "$DATA/05_restraints_T4/restraints.json",
   "site_centre_A": [
     19.728,
     28.358,

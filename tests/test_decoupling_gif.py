@@ -93,3 +93,21 @@ def test_kabsch_recovers_rotation():
     y = x @ r.T + [1.0, -2.0, 0.5]
     rot, t = df.kabsch(x, y)
     assert np.allclose(x @ rot.T + t, y)
+
+
+def test_frames_per_window_keeps_last_frames(tmp_path):
+    d = _render_dir(tmp_path, per=4)
+    out = tmp_path / "out.gif"
+    dg.build(d, out, width=360, frames_per_window=2)
+    with Image.open(out) as g:
+        assert g.n_frames == 6
+
+
+def test_greys_stay_grey(tmp_path):
+    frames = [
+        Image.new("RGB", (40, 40), (128, 128, 128)),
+        Image.new("RGB", (40, 40), (120, 60, 200)),
+    ]
+    q = dg.quantize_all(frames, 32)
+    r, g, b = q[0].convert("RGB").getpixel((5, 5))
+    assert r == g == b

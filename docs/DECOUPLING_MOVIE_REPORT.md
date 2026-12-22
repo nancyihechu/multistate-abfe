@@ -6,12 +6,12 @@ Prompt: `docs/OPENCODE_DECOUPLING_FRAMES.md` (run on branch
 ## 1. Step 1 findings: data layout, trajectories, residue names, versions
 
 - `$DATA` is **not set** in the login shell on Hellbender. The production tree
-  on disk is under `abfe-m102h/`, so all commands used
-  `DATA=/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h`.
+  on disk is under `abfe-m102h/`, so all commands set `DATA` to that
+  directory first (lab storage path not reproduced in the public repo).
 - Production root:
-  `/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h/07_prod_bromo`
+  `$DATA/07_prod_bromo`
 - Complex leg:
-  `/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h/07_prod_bromo/T4_complex`
+  `$DATA/07_prod_bromo/T4_complex`
 - Windows: `lambda.00/` through `lambda.33/` (34 directories). Every window
   has both `prod.tpr` and `prod.xtc`; none missing.
 - Frames: every window has **401 frames**, first time **0.0 ps**, last time
@@ -26,7 +26,7 @@ Prompt: `docs/OPENCODE_DECOUPLING_FRAMES.md` (run on branch
 - Residue names: water `WAT`, ligand `LIG`, His102 `HIE` (with `ND1` present).
   Window 00 also contains `CYS`/`CYX`, `HIS`/`HIP`, `Cl-`, `Na+`.
 - Restraints:
-  `/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h/05_restraints_T4/restraints.json`
+  `$DATA/05_restraints_T4/restraints.json`
   exists and has `anchor_atoms` with `ligand` (3 anchors; first `BR01`,
   resid 165, `LIG`, `index_0based` 2632) and `protein` (3 anchors; first `CA`,
   resid 99, `ALA`, `index_0based` 1560), each carrying `index_0based`.
@@ -42,7 +42,7 @@ The requested `conda create -y -n abfe-movie -c conda-forge python=3.11
 mdanalysis pymol-open-source pyyaml pillow numpy` hit an Anaconda defaults
 Terms-of-Service prompt, so it was rerun as `conda create -y -n abfe-movie
 --override-channels -c conda-forge python=3.11 mdanalysis pymol-open-source
-pyyaml pillow numpy`. Installed at `/home/nigby/.conda/envs/abfe-movie`:
+pyyaml pillow numpy`. Installed at `~/.conda/envs/abfe-movie`:
 
 - Python 3.11
 - MDAnalysis 2.11.0
@@ -117,8 +117,8 @@ frame defect was seen, so no frame was removed.
 ## 5. Commands, SLURM job IDs, wall times, GIF flags and size
 
 All new outputs (frames, PNGs, CSVs, logs, SLURM scripts) are under
-`/cluster/pixstor/dkhf3-lab/users/nancy/abfe-m102h/09_decoupling_movie/`
-(outside the repo). Jobs ran on `--partition=general --account=dkhf3-lab`,
+`$DATA/09_decoupling_movie/`
+(outside the repo). Jobs ran on `--partition=general --account=$SLURM_ACCOUNT`,
 CPU only, no GPUs.
 
 ### Extract (job 20238786)
@@ -198,3 +198,38 @@ Committed: `docs/img/decoupling_T4.gif`,
 report. The prompt file `docs/OPENCODE_DECOUPLING_FRAMES.md` was deleted in
 the same commit because every step succeeded. Not committed (stay under
 `$DATA/09_decoupling_movie/`): PNGs, PDBs, and `site_water.csv`.
+
+## 6. Review (Claude, 2026-12-22)
+
+**Water result: checked and accepted.** The per-window table is internally
+consistent (401 frames × 34 windows = 13,634 rows) and agrees with the
+production report, which found no water within 3.5 Å of a ligand N in window 33.
+Plain reading: over 4 ns per window, no water moved into the space the ligand
+occupies, not even in the fully decoupled window 33, where nothing stops it.
+Closest approach to the site centre was 3.48 Å, about the distance of a water
+in the first hydration shell of a bound ligand, never inside it.
+
+What this does **not** settle: whether the empty site *should* hydrate.
+4 ns per window may simply be too short for water to enter a buried cavity, so
+"stays dry" is a statement about these runs, not about the equilibrium
+decoupled state. The site definition (3.0 Å from a fixed centre) also counts
+only water inside the ligand's own volume, not a water that could sit elsewhere
+in the cavity, for example next to His102. The caption must say "no water
+entered the site in these simulations", not "the cavity stays dry".
+
+**GIF: not ready for the README as committed (b5a84a7).** Two problems, both
+from the assembly step, not from the data:
+
+1. Colours. Squeezing 136 frames into 64 colours, with the palette learned from
+   only 12 frames, tinted grey His102 and the grey charge-off ligand purple, and
+   turned the grey restraint cells of the progress strip grey-blue. Fixed in
+   `analysis/decoupling_gif.py`: the palette is now learned from every frame and
+   reserves exact greys, text colours and phase colours.
+2. No water visible. The crop `400 350 970 735` is so tight that none of the
+   water shell is in the picture, so the main finding shows only as the
+   on-screen counter. New `--frames-per-window 2` option (the last 2 of the 4
+   rendered frames per window, real frames only) halves the size, so the wider
+   crop `360 300 1080 800` that showed some surroundings can be used.
+
+The re-assembly needs the PNGs that stay on the cluster: one CPU command,
+seconds, no re-render.
