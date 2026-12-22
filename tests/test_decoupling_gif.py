@@ -119,3 +119,32 @@ def test_mp4_written(tmp_path):
     mp4 = tmp_path / "out.mp4"
     dg.build(d, None, width=360, mp4=mp4)
     assert mp4.stat().st_size > 0
+
+
+def test_hbond_geometry():
+    # Linear N-H...N at 2.9 A: angle 180, distance 2.9.
+    d, ang = df.hbond_geometry([0, 0, 0], [1.0, 0, 0], [2.9, 0, 0])
+    assert d == pytest.approx(2.9)
+    assert ang == pytest.approx(180.0)
+    # H pointing away from the acceptor: angle well below the 120 degree cutoff.
+    d, ang = df.hbond_geometry([0, 0, 0], [-1.0, 0, 0], [2.9, 0, 0])
+    assert ang < 1.0
+
+
+def test_side_by_side(tmp_path):
+    left = _render_dir(tmp_path / "l") if (tmp_path / "l").mkdir() is None else None
+    right = _render_dir(tmp_path / "r") if (tmp_path / "r").mkdir() is None else None
+    out = tmp_path / "pair.gif"
+    dg.build(left, out, width=480, restraint=False, pair=(right, None, "A", "B", ("a", "b")))
+    with Image.open(out) as g:
+        assert g.n_frames == 6
+        assert g.size[0] == 480
+
+
+def test_side_by_side_rejects_mismatch(tmp_path):
+    (tmp_path / "l").mkdir()
+    (tmp_path / "r").mkdir()
+    left = _render_dir(tmp_path / "l")
+    right = _render_dir(tmp_path / "r", windows=(0, 17, 33))
+    with pytest.raises(ValueError):
+        dg.build(left, tmp_path / "x.gif", pair=(right, None, "A", "B", ("a", "b")))
