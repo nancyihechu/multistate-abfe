@@ -78,8 +78,8 @@ def kcal_to_kj(x):
 def kT_kcal(temperature_K: float) -> float:
     """Thermal energy kT in kcal/mol.
 
-    At 300 K this is 0.59616 kcal/mol, so one pH unit away from a pKa costs
-    ``ln(10) * kT = 1.3730`` kcal/mol.
+    At 298 K (the project temperature) this is 0.59219 kcal/mol, so one pH unit
+    away from a pKa costs ``ln(10) * kT = 1.3636`` kcal/mol.
     """
     if temperature_K <= 0:
         raise ValueError(f"temperature must be positive, got {temperature_K}")
