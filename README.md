@@ -1,14 +1,17 @@
 # multistate-abfe
 
-![Real frames from the 4-bromoimidazole complex leg as the ligand is decoupled across 34 lambda windows](docs/img/decoupling_T4.gif)
+![Real frames from the 4-bromo and 5-bromo complex legs as each ligand is decoupled across 34 lambda windows](docs/img/decoupling_bromo_pair.gif)
 
-*Real simulation frames, not a schematic: 4-bromoimidazole bound next to His102 in T4 lysozyme
-L99A/M102H, as the alchemical complex leg first switches on the Boresch restraints, then switches
-off the ligand's charges, then its van der Waals interactions (the faded ligand is still present
-and restrained, it just no longer interacts). The images come from 34 separate λ windows of 4 ns
-each, not one continuous trajectory. In these runs no water entered the ligand site in any window,
-including the fully decoupled one (0 of 13,634 frames); whether it would over longer times is not
-tested. Details: [docs/DECOUPLING_MOVIE_REPORT.md](docs/DECOUPLING_MOVIE_REPORT.md).*
+*Real simulation frames, not a schematic: the two NH tautomers of 4-bromoimidazole next to His102
+in T4 lysozyme L99A/M102H, shown in step as each complex leg switches on the Boresch restraints,
+then switches off the ligand's charges, then its van der Waals interactions. The faded ligand is
+still present and restrained; it just no longer interacts. The orange line is the N-H…His102 ND1
+hydrogen bond, drawn only while it is geometrically present and the ligand still has charges.
+The images come from 34 separate λ windows of 4 ns each, not one continuous trajectory. 5-bromo
+was simulated in two poses, which are combined in its ΔG; only pose i, the better-converged one,
+is shown. In these runs no water entered the ligand site in any window of either leg, including
+the fully decoupled one; whether it would over longer times is not tested.
+Details: [docs/DECOUPLING_MOVIE_REPORT.md](docs/DECOUPLING_MOVIE_REPORT.md).*
 
 ![CI](https://img.shields.io/badge/CI-not%20yet%20wired-lightgrey)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
