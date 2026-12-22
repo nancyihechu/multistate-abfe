@@ -458,3 +458,122 @@ and the magenta restraint and orange H-bond lines match the frames.
 Committed with this report and the CSV; `docs/OPENCODE_DECOUPLING_V2.md` was
 deleted in the same commit because every step succeeded. `docs/img/decoupling_T4.gif`
 was not touched and the branch was pushed without merging or touching `main`.
+
+## 9. 5-bromo pose i and side-by-side GIF
+
+Candidate README GIF with two panels in step, window by window: the 4-bromo
+(T4) complex leg on the left (reusing the rendered ball-and-stick frames) and
+the 5-bromo pose i (T5i) complex leg on the right (newly extracted and
+rendered). Output is the separate file `docs/img/decoupling_bromo_pair.gif`;
+`docs/img/decoupling_T4.gif`, `docs/img/decoupling_T4_v2.gif` and `README.md`
+were not touched. Only pose i is shown because pose ii did not converge in the
+production report; the caption says so. Titles and notes are exactly those
+specified in the prompt, agreeing with
+`docs/M102H_BROMO_PRODUCTION_REPORT.md` and `results/tautomer_breakdown.csv`
+(T4 -6.736, T5 pose-summed -3.826, combined -6.716 kcal/mol, T5 3.41% of free
+ligand).
+
+### Step 1 checks
+
+- `$DATA/07_prod_bromo/T5i_complex/lambda.00` ... `lambda.33`: 34 directories,
+  every one has `prod.tpr` and `prod.xtc`, and every XTC has **401 frames**.
+- `$DATA/05_restraints_T5_posei/restraints.json` exists and has `anchor_atoms`
+  (ligand N06/C05/N04; protein VAL111 CA/C and ALA112 N).
+- `$DATA/09_decoupling_movie/T4_complex/png_v2/` still holds the **68**
+  ball-and-stick PNGs and `hbonds_0of1.csv` from the previous run.
+- The output directory `$DATA/09_decoupling_movie/T5i_complex/` did not exist
+  before this run; all new output is under it.
+
+### Extract T5i (job 20240418)
+
+SLURM job **20240418**, 1 node / 4 cores / 8 GB / 1 h on the CPU `general`
+partition with account `$SLURM_ACCOUNT`, elapsed **00:13:03**, COMPLETED.
+Ran in the `~/.conda/envs/abfe-movie` environment:
+
+```bash
+T5=$DATA/09_decoupling_movie/T5i_complex
+python run/decoupling_frames.py extract $DATA/07_prod_bromo --leg T5i_complex \
+    --restraints $DATA/05_restraints_T5_posei/restraints.json \
+    --out $T5 --frames-per-window 4 --water-resname WAT
+```
+
+Wrote 136 PDB frames (4 per window), 408 manifest rows, 13,634 site-water rows
+(401 frames per window), and `$T5/site_water_summary.csv`.
+
+Site-water result for 5-bromo pose i, stated plainly: **no water occupied the
+ligand site in any of the 13,634 frames.** For each of windows 00, 18 and
+30-33, 0 of 401 frames had at least one site water (fraction 0.0) and the mean
+site-water count was 0.0; the same zero holds for all 34 windows, with 0
+overlap waters anywhere. The nearest water to the site centre was at minimum
+6.91 A across all frames (window minima: 7.86 A in w00, 7.92 A in w18, and
+7.49, 7.56, 7.80 and 7.76 A in w30-33). This matches the 4-bromo result: the
+site stays dry over these runs.
+
+### Render T5i (job 20240608)
+
+SLURM job **20240608**, 1 node / 4 cores / 8 GB / 1 h, CPU `general` partition,
+account `$SLURM_ACCOUNT`, elapsed **00:08:40**, COMPLETED. Command:
+
+```bash
+python run/decoupling_frames.py render --out $T5 --style ballstick \
+    --png-dir png_v2 --frames-per-window 2 --threads 4
+```
+
+Wrote 68 PNGs and `$T5/png_v2/hbonds_0of1.csv`. Visual check: `w00_f3.png`
+shows the 5-bromo ligand and His102 clearly as ball-and-stick in front of the
+ribbon with the orange dashed N-H...His102 ND1 H-bond line; `w33_f3.png` shows
+His102 intact and the ligand semi-transparent (`vdW = 1.00`) but readable,
+with the magenta Boresch restraint and no orange line. No water spheres appear
+in either frame because no water is within the 7 A PDB shell.
+
+T5i rendered-frame H-bond counts by phase (from `hbonds_0of1.csv`):
+
+| Phase | Windows | Rendered frames | H-bond drawn | N...ND1 among drawn, A (min / median / max) |
+|---|---|---|---|---|
+| Restraints | 0-14 | 30 | 30 | 2.749 / 2.962 / 3.269 |
+| Charges | 15-18 | 8 | 6 | 2.793 / 2.972 / 3.228 |
+| vdW | 19-33 | 30 | 0 | n/a (no drawn frames) |
+
+In the charges phase all six geometric frames (windows 15-17) are drawn;
+window 18 has no geometric frame and `coul_lambda = 1.00`. In the vdW phase 11
+frames meet the geometry test (N...ND1 2.628-3.431 A) but none is drawn
+because `coul_lambda = 1.00`, so they are contacts rather than H-bonds.
+
+### Side-by-side GIF assembly
+
+Ran on the login shell (**7.7 s**, under the one-minute rule) with the T4 crop
+kept for both panels:
+
+```bash
+T4=$DATA/09_decoupling_movie/T4_complex
+python -m analysis.decoupling_gif $T4 --right $T5 --png-dir png_v2 \
+    --frames-per-window 2 --crop 360 300 1080 800 \
+    --right-crop 360 300 1080 800 --width 800 --colours 128 \
+    --names 4-bromo 5-bromo \
+    --left-title "4-bromo: 96.6% in water, ΔG −6.74 kcal/mol" \
+    --right-title "5-bromo: 3.4% in water, ΔG −3.83 kcal/mol*" \
+    --note "* Both 5-bromo poses were simulated and combined; pose i (better converged) is shown." \
+    --note "Combined over both tautomers: −6.72 kcal/mol (ITC −4.78). 5-bromo changes it by < 0.001." \
+    --out docs/img/decoupling_bromo_pair.gif
+```
+
+Result: `docs/img/decoupling_bromo_pair.gif`, **3.45 MB** (under 5 MB, so
+neither the `--colours 96` nor `--width 720` fallback was needed), 68 frames,
+800 x 518.
+
+The default crop was checked to contain the 5-bromo ligand and His102 in
+every frame: across all 68 T5i PNGs the union bounding box of saturated
+(ligand, His102 and dashed-line) pixels is x 589-975, y 387-710, leaving
+229 / 87 / 105 / 90 px margins inside `360 300 1080 800` on the left / top /
+right / bottom. The corresponding T4 union box is x 410-941, y 376-711
+(margins 50 / 76 / 139 / 89 px). First and last frames of the assembled GIF
+were inspected: both panels, titles, progress strip, shortened legend and both
+notes are present and uncut.
+
+Copied `$T5/site_water_summary.csv` to
+`results/decoupling/site_water_summary_T5i.csv` and
+`$T5/png_v2/hbonds_0of1.csv` to
+`results/decoupling/hbonds_rendered_frames_T5i.csv`. Committed with the GIF and
+this report; `docs/OPENCODE_DECOUPLING_PAIR.md` was deleted in the same commit
+because every step succeeded. Pushed to the same branch without merging or
+touching `main`.
