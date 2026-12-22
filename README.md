@@ -90,6 +90,26 @@ Merski & Shoichet 2013.*
   accept the ligand NH and so suits 4-bromo by construction. That is a protein-side state question,
   the next step below.
 
+## The method
+
+With states $i = 1 \dots n$, per-state ABFEs $\Delta G_i$, and solution-state weights $w_i$ (the
+fraction of *free* ligand in state $i$ at the simulation pH), with $\beta = 1/RT$ and
+$RT = 0.5922$ kcal/mol at 298 K (everything here is per mole; [docs/THEORY.md](docs/THEORY.md)
+writes the same quantity as $k_BT$):
+
+$$\Delta G^{\text{eff}} = -RT \ln \sum_i w_i\, e^{-\beta \Delta G_i}
+\qquad
+p_i^{\text{bound}} = \frac{w_i e^{-\beta \Delta G_i}}{\sum_k w_k e^{-\beta \Delta G_k}}$$
+
+$$\frac{\partial \Delta G^{\text{eff}}}{\partial \Delta G_i} = p_i^{\text{bound}}
+\qquad
+\frac{\partial \Delta G^{\text{eff}}}{\partial G_i^{\text{sol}}} = p_i^{\text{bound}} - w_i$$
+
+The weights are solution weights, not complex weights — that falls out of the algebra rather than
+being a modelling choice, because the free ensemble is the reference against which binding is
+measured. The bound populations $p_i$ are an *output*. Full derivation, sign conventions, where the
+weights come from, and the protein side-chain extension: **[docs/THEORY.md](docs/THEORY.md)**.
+
 ## Does the pipeline work?
 
 Before the tautomer runs, the same workflow was checked on phenol, which has no tautomers and a
@@ -116,24 +136,6 @@ Error bars are ±0.5 kcal/mol, the upper end of the estimated 0.3–0.5 kcal/mol
 uncertainty; they are an estimate, not a computed statistic (the MBAR σ of 0.04–0.06 is far smaller
 and is not shown). Grey band: ±1 kcal/mol around y = x. Open circle: the pilot's experimental value
 was measured at 283 K (Boyce 2009), not 298 K. No phenol symmetry correction is applied.*
-
-## The method
-
-With states $i = 1 \dots n$, per-state ABFEs $\Delta G_i$, and solution-state weights $w_i$ (the
-fraction of *free* ligand in state $i$ at the simulation pH):
-
-$$\Delta G^{\text{eff}} = -k_BT \ln \sum_i w_i\, e^{-\beta \Delta G_i}
-\qquad
-p_i^{\text{bound}} = \frac{w_i e^{-\beta \Delta G_i}}{\sum_k w_k e^{-\beta \Delta G_k}}$$
-
-$$\frac{\partial \Delta G^{\text{eff}}}{\partial \Delta G_i} = p_i^{\text{bound}}
-\qquad
-\frac{\partial \Delta G^{\text{eff}}}{\partial G_i^{\text{sol}}} = p_i^{\text{bound}} - w_i$$
-
-The weights are solution weights, not complex weights — that falls out of the algebra rather than
-being a modelling choice, because the free ensemble is the reference against which binding is
-measured. The bound populations $p_i$ are an *output*. Full derivation, sign conventions, where the
-weights come from, and the protein side-chain extension: **[docs/THEORY.md](docs/THEORY.md)**.
 
 ## Convergence and run reports
 
