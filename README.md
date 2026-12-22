@@ -13,18 +13,98 @@ tested. Details: [docs/DECOUPLING_MOVIE_REPORT.md](docs/DECOUPLING_MOVIE_REPORT.
 ![CI](https://img.shields.io/badge/CI-not%20yet%20wired-lightgrey)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**When a ligand exists in several protonation or tautomeric states, the true binding free energy is
-a Boltzmann-weighted combination over states, not the value for whichever single state you chose to
-simulate. This repo computes the per-state ABFEs, combines them properly, propagates the error,
-and shows how much the answer moves.**
+**A multistate absolute binding free energy (ABFE) workflow, tested on one deliberately simple
+tautomer case. The finding: a ligand having a tautomer does not by itself mean it needs a
+multistate treatment. For 4-bromoimidazole, one tautomer dominates so completely that single-state
+ABFE on that tautomer gives the same answer as the full multistate calculation, to within
+0.02 kcal/mol. That could only be known after both tautomers were actually simulated.**
 
-> **Status (2026-12-21): first real results are in.** The core math (`analysis/multistate.py`),
-> the Boresch correction (`analysis/restraints.py`), their tests and the derivation
-> (`docs/THEORY.md`) are on `main` and green. Three GROMACS double-decoupling campaigns have run on
-> the cluster, including the first ligand-side multistate result (4-bromoimidazole, two tautomers);
-> see [Results](#results). Still missing: the protein-side multistate (His102 HID/HIE) and
-> replicates. Anything marked *(pending)* is a placeholder.
-> Raw simulation data stays on the cluster and is not in this repo.
+> **Status (2026-12-22).** The core math (`analysis/multistate.py`), the Boresch correction
+> (`analysis/restraints.py`), their tests and the derivation (`docs/THEORY.md`) are on `main` and
+> green. The tautomer result below is real GROMACS output, one replicate. Not done yet: the
+> protein-side states (His102 HID/HIE) and replicates. Raw simulation data stays on the cluster and
+> is not in this repo.
+
+## The question
+
+Single-state ABFE assumes you picked the right protonation or tautomeric state, then computes the
+free energy of moving *that* species from water into the pocket. The experiment measures something
+else: binding of whatever mixture is in the tube. The true binding free energy is a
+Boltzmann-weighted combination over states, not the value for whichever single state you chose to
+simulate. Every factor of ten that the simulated state is under-populated in water costs
+1.36 kcal/mol at 298 K, and a minor state that binds much more strongly can take over the answer.
+
+So: when a ligand has a tautomer, does that combination actually change the number?
+
+![Schematic of the multistate idea: 4-bromoimidazole tautomers in T4 lysozyme L99A/M102H and the combined binding free energy](docs/img/t4l_tautomer_summary.gif)
+
+*Schematic illustration of the multistate idea, not simulation output. The numbers are real: the two NH tautomers of 4-bromoimidazole next to His102 in T4 lysozyme L99A/M102H, each simulated separately (ΔG_bind −6.74 and −3.83 kcal/mol; they do not interconvert in the simulations), combined using their populations in water (97 : 3) into −6.72 kcal/mol, which overbinds the ITC value of −4.78 by 1.94 kcal/mol. The 5-bromo pose is drawn schematically, while in both simulated 5-bromo poses its NH sits next to His102.*
+
+## The test case: 4-bromoimidazole in T4 lysozyme L99A/M102H
+
+4-Bromoimidazole has two NH tautomers: 4-bromo (H on the nitrogen far from Br) and 5-bromo (H on
+the nitrogen next to Br). They interconvert in solution but not during a simulation, so each was
+run as its own ABFE: 4-bromo in its crystal pose (PDB 4I7P), 5-bromo in two distinct poses that
+stay about 2.9 Å apart and were Boltzmann-summed (Sakae *et al.* 2019, eq. 13). The two tautomers
+were then combined using their populations in water from QM (5-bromo is 3.4 % of the free ligand
+with GFN2-xTB, 0.6 % with a DFT composite). His102 is held fixed as HIE in every run.
+
+All values: GROMACS double decoupling with Boresch restraints, MBAR, kcal/mol at 298 K,
+cycle ΔG_bind = ΔG_water − ΔG_complex + ΔG_confine, **one replicate**.
+
+| Calculation | ΔG_bind |
+|---|---:|
+| 4-bromo tautomer only (single-state ABFE) | −6.74 |
+| 5-bromo tautomer only (two poses summed) | −3.83 |
+| **Multistate, both tautomers combined** | **−6.72** (xTB offset) / −6.73 (DFT offset) |
+| Experiment (ITC, Merski & Shoichet 2013) | −4.78 |
+
+![Per-tautomer and per-pose binding free energies](docs/img/fig4_tautomer_breakdown.png)
+
+*Figure 4. 4-Bromoimidazole ΔG_bind by tautomer and pose (kcal/mol, 298 K, His102 = HIE, one
+replicate, MBAR σ 0.03–0.04 not shown). The two 5-bromo poses are Boltzmann-summed (no division
+by two); "both tautomers" weights 4-bromo and 5-bromo by their populations in water (+1.98
+kcal/mol offset, 5-bromo = 3.4 % of free ligand; the +3.01 offset gives −6.73). Dashed line: ITC,
+Merski & Shoichet 2013.*
+
+### What this shows
+
+- **Single-state and multistate agree.** Combining the tautomers moves the answer by
+  +0.02 kcal/mol (xTB offset) or +0.004 kcal/mol (DFT offset), far below the realistic
+  one-replicate uncertainty of about 0.3–0.5 kcal/mol. 5-bromo is rare in water *and* binds about
+  2.9 kcal/mol more weakly, so it makes up less than 0.03 % of the bound ligand. The small shift
+  that remains is 4-bromo's own population penalty (it is 96.6 %, not 100 %, of the free ligand).
+- **This was a result, not an assumption.** Being the minor tautomer in water is not enough to rule
+  a state out. A state at 3.4 % takes over the bound ensemble if it binds more than about
+  2 kcal/mol more strongly (about 3 kcal/mol at 0.6 %). Before the 5-bromo legs were run, nothing
+  ruled that out. The practical rule is therefore conditional: single-state ABFE is safe when the
+  dominant solution state also binds at least as well as the others, and checking that requires
+  the minor state's ΔG_bind, or a solid reason to bound it.
+- **Multistate did not fix the gap to experiment, and could not have.** Both numbers overbind the
+  ITC value by about 1.9 kcal/mol. A 0.02 kcal/mol correction cannot close that, so the error lies
+  elsewhere. Phenol in the same pocket comes out too *weak* (below), so one shared error such as
+  missing cavity water cannot explain both; the error looks ligand-dependent. The leading (unproven) suspect is fixing His102 as HIE, which leaves His Nδ1 free to
+  accept the ligand NH and so suits 4-bromo by construction. That is a protein-side state question,
+  the next step below.
+
+## Does the pipeline work?
+
+Before the tautomer runs, the same workflow was checked on phenol, which has no tautomers and a
+measured affinity in both pockets used here. Both runs land within about 1.4 kcal/mol of
+experiment, slightly too weak, in line with published ABFE for this system (Sakae *et al.* 2019
+got −4.84 for phenol in L99A/M102Q). One replicate each; no phenol symmetry correction
+(−0.41 kcal/mol, undecided) is applied.
+
+| Pocket | ΔG_bind (calc) | Experiment |
+|---|---:|---:|
+| T4L L99A/M102Q (pilot, PDB 1LI2) | −3.86 | −5.24 ¹ |
+| T4L L99A/M102H, His102 = HIE (PDB 4I7L) | −4.53 | −5.44 ² |
+
+¹ Boyce *et al.*, *J. Mol. Biol.* 2009 (ITC at 283 K, pH 6.8, not the simulation temperature).
+² Merski & Shoichet, *J. Med. Chem.* **2013**, 56, 2874–2884,
+[doi:10.1021/jm301823g](https://doi.org/10.1021/jm301823g) (ITC at 298 K, pH 5.0; also the source
+of the 4-bromoimidazole value). Sakae *et al.*, *J. Comput. Chem.* 2019,
+[doi:10.1002/jcc.26078](https://doi.org/10.1002/jcc.26078).
 
 ![Calculated vs experimental binding free energy](docs/img/fig1_calc_vs_exp.png)
 
@@ -33,19 +113,6 @@ Error bars are ±0.5 kcal/mol, the upper end of the estimated 0.3–0.5 kcal/mol
 uncertainty; they are an estimate, not a computed statistic (the MBAR σ of 0.04–0.06 is far smaller
 and is not shown). Grey band: ±1 kcal/mol around y = x. Open circle: the pilot's experimental value
 was measured at 283 K (Boyce 2009), not 298 K. No phenol symmetry correction is applied.*
-
-## The problem in three sentences
-
-Single-state ABFE assumes you guessed the ligand's protonation or tautomeric state correctly, and
-then computes the free energy of transferring *that* species from water into the pocket. The assay
-measured something else: the transfer of whatever is in the tube, which is a mixture whose
-composition is set by the pH and the pKa, and whose best binder may not be its most populated member.
-The gap between those two quantities is a population penalty of 1.36 kcal/mol per factor of ten of
-under-population at 298 K, and single-state ABFE throws it away silently.
-
-![Schematic of the multistate idea: 4-bromoimidazole tautomers in T4 lysozyme L99A/M102H and the combined binding free energy](docs/img/t4l_tautomer_summary.gif)
-
-*Schematic illustration of the multistate idea, not simulation output. The numbers are real: the two NH tautomers of 4-bromoimidazole next to His102 in T4 lysozyme L99A/M102H, each simulated separately (ΔG_bind −6.74 and −3.83 kcal/mol; they do not interconvert in the simulations), combined using their populations in water (97 : 3) into −6.72 kcal/mol, which overbinds the ITC value of −4.78 by 1.94 kcal/mol. The 5-bromo pose is drawn schematically, while in both simulated 5-bromo poses its NH sits next to His102.*
 
 ## The method
 
@@ -65,51 +132,11 @@ being a modelling choice, because the free ensemble is the reference against whi
 measured. The bound populations $p_i$ are an *output*. Full derivation, sign conventions, where the
 weights come from, and the protein side-chain extension: **[docs/THEORY.md](docs/THEORY.md)**.
 
-## Results
+## Convergence and run reports
 
-All values are real GROMACS output, kcal/mol at 298 K, MBAR, cycle
-ΔG_bind = ΔG_water − ΔG_complex + ΔG_confine. **Every number is one replicate.** The MBAR error
-bars (±0.03–0.06) only measure noise inside that one run; the realistic uncertainty is about
-0.3–0.5 kcal/mol, so do not quote the MBAR σ as accuracy.
-
-| System | Ligand / state | ΔG_bind (calc) | Experiment | Calc − exp |
-|---|---|---:|---:|---:|
-| T4L L99A/M102Q (PDB 1LI2), pilot | phenol, one pose | −3.86 | −5.24 ¹ | +1.4 (too weak) |
-| T4L L99A/M102H (PDB 4I7L), His102 = HIE | phenol, one pose | −4.53 | −5.44 ² | +0.9 (too weak) |
-| T4L L99A/M102H (PDB 4I7P), His102 = HIE | 4-bromo tautomer (T4) | −6.74 | — | — |
-| same | 5-bromo tautomer (T5), two poses summed | −3.83 | — | — |
-| same | **4-bromoimidazole, tautomers combined** | **−6.72** | −4.78 ² | **−1.9 (too strong)** |
-
-¹ Boyce *et al.*, *J. Mol. Biol.* 2009 (ITC at 283 K, pH 6.8, so not the same temperature as the
-simulation). ² Merski & Shoichet, *J. Med. Chem.* **2013**, 56, 2874–2884,
-[doi:10.1021/jm301823g](https://doi.org/10.1021/jm301823g) (ITC at 298 K, pH 5.0).
-
-What the numbers say:
-
-- **The pipeline works end to end.** Setup, Boresch restraints (ΔG_confine +6.7 to +7.2 per
-  state), decoupling, MBAR and the multistate combination all produce sane numbers.
-- **The combined bromoimidazole value is essentially the 4-bromo tautomer alone.** In water 5-bromo
-  is only ~0.6–3.4 % of the ligand (QM offset +1.98 to +3.01 kcal/mol, depending on method), and it
-  also binds ~3 kcal/mol weaker, so it contributes < 0.001 kcal/mol. That is a result of the
-  weighting, not an omission. The two 5-bromo poses stay ~2.9 Å apart and do not interconvert, so
-  their Boltzmann factors are added (no division by two; Sakae *et al.* 2019, eq. 13).
-
-  ![Per-tautomer and per-pose binding free energies](docs/img/fig4_tautomer_breakdown.png)
-
-  *Figure 4. 4-Bromoimidazole ΔG_bind by tautomer and pose (kcal/mol, 298 K, His102 = HIE, one
-  replicate, MBAR σ 0.03–0.04 not shown). The two 5-bromo poses are Boltzmann-summed (no division
-  by two); "both tautomers" weights 4-bromo and 5-bromo by their populations in water (+1.98
-  kcal/mol offset, 5-bromo = 3.4 % of free ligand; the +3.01 offset gives −6.73). Dashed line: ITC,
-  Merski & Shoichet 2013.*
-- **Phenol underbinds while bromoimidazole overbinds in the same pocket.** A single systematic
-  error such as missing cavity water cannot explain both, so the error looks ligand-dependent.
-  The leading (unproven) suspect is fixing His102 as HIE: with HIE the free Nδ1 accepts the ligand
-  NH, which suits 4-bromo by construction. Testing this needs the protein-side multistate below.
-- **The pilot underbinding is not unique to this setup.** Sakae *et al.* (*J. Comput. Chem.* 2019,
-  [doi:10.1002/jcc.26078](https://doi.org/10.1002/jcc.26078)) ran ABFE on phenol in the same
-  L99A/M102Q pocket with two poses and got −4.84 vs −5.24 experimental.
-- **Symmetry correction not yet applied to phenol.** Phenol's ring flip was never seen in the runs,
-  so −RT ln 2 = −0.41 kcal/mol likely applies (pilot → −4.27, His pocket → −4.94). Not yet decided.
+The MBAR error bars (±0.03–0.06) only measure noise inside one run; the realistic uncertainty is
+about 0.3–0.5 kcal/mol, so do not quote the MBAR σ as accuracy. Restraint corrections
+(ΔG_confine) are +6.7 to +7.2 kcal/mol per state.
 
 ### Convergence along the λ path
 
@@ -192,7 +219,7 @@ their data paths and SLURM account from environment variables.
    green (`make test`).
 3. **Simulations, first round** — done (one replicate each; scripts in `setup/` and `run/`): phenol
    pilot in T4L L99A/M102Q; switch to T4L L99A/M102H; phenol and 4-bromoimidazole (two tautomers,
-   three poses) in the His pocket with His102 = HIE. See [Results](#results).
+   three poses) in the His pocket with His102 = HIE. See [the test case](#the-test-case-4-bromoimidazole-in-t4-lysozyme-l99am102h) and [Does the pipeline work?](#does-the-pipeline-work).
 4. **Next science step** — protein-side multistate: empty-pocket hydration MD plus an HIE ↔ HID
    alchemical leg (apo and bound). Then replicates.
 5. Figures and `setup/` + `run/` on `main` — done. Walkthrough notebook still to do; the synthetic
@@ -213,7 +240,10 @@ Read this section before the figures, not after.
   per-state ΔGs could easily be wrong by more than the multistate correction, in which case
   combining them correctly makes the answer no better. That would not refute the formalism, but it
   would mean this repo has not demonstrated a benefit, and the README will state that outcome
-  plainly rather than quietly re-framing it.
+  plainly rather than quietly re-framing it. **Outcome so far:** for 4-bromoimidazole the
+  multistate correction is 0.02 kcal/mol and the answer still overbinds by about 1.9 kcal/mol, so
+  this repo has not shown an accuracy benefit. What it shows is that the correction was computed,
+  not assumed, and found to be negligible for this ligand.
 - **Single replicate per window. The error bars are MBAR statistical error only.** They are not
   reproducibility error. Independent repeats of a GROMACS ABFE with different starting velocities
   routinely differ by more than their MBAR error bars, because MBAR reports the precision of the
