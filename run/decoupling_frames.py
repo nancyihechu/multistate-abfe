@@ -359,7 +359,77 @@ def _setup_scene(row, out, style):
     if bonded > 0:
         cmd.distance("spring", "lig and b > 0.5", "f and polymer and b > 0.5")
         cmd.hide("labels", "spring")
+        cmd.set("dash_color", "magenta", "spring")
         cmd.set("dash_radius", 0.02 + 0.06 * bonded, "spring")
+        _label("lab_spring", "lig and b > 0.5", "f and polymer and b > 0.5", "restraint", "purple")
+
+    hb = hbond_to_his102(cmd)
+    # Drawn only while the ligand still carries charges: with coul-lambda = 1 the
+    # same geometry is a contact, not a hydrogen bond (no electrostatics left).
+    hb["drawn"] = bool(hb["geometric"] and float(row["coul_lambda"]) < 1.0)
+    if hb["drawn"]:
+        cmd.distance(
+            "hbond", f"lig and name {hb['donor']}", "f and resi 102 and polymer and name ND1"
+        )
+        cmd.hide("labels", "hbond")
+        cmd.set("dash_color", "yelloworange", "hbond")
+        cmd.set("dash_radius", 0.06, "hbond")
+        cmd.set("dash_gap", 0.12, "hbond")
+        cmd.set("dash_length", 0.12, "hbond")
+        _label(
+            "lab_hbond",
+            f"lig and name {hb['donor']}",
+            "f and resi 102 and polymer and name ND1",
+            "H-bond",
+            "orange",
+        )
+    return hb
+
+
+HBOND_MAX_A = 3.5  # donor N to acceptor ND1
+HBOND_MIN_DEG = 120.0  # N-H...ND1 angle
+
+
+def hbond_geometry(n_xyz, h_xyz, acc_xyz):
+    """(distance N...ND1 in A, angle N-H...ND1 in degrees)."""
+    n, h, a = (np.asarray(x, float) for x in (n_xyz, h_xyz, acc_xyz))
+    d = float(np.linalg.norm(a - n))
+    v1, v2 = n - h, a - h
+    cosang = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
+    return d, float(np.degrees(np.arccos(np.clip(cosang, -1, 1))))
+
+
+def hbond_to_his102(cmd):
+    """Best ligand N-H...His102 ND1 hydrogen bond in the loaded frame, by geometry."""
+    best = {"geometric": False, "donor": "", "d_A": float("nan"), "angle_deg": float("nan")}
+    acc = cmd.get_coords("f and resi 102 and polymer and name ND1")
+    if acc is None:
+        return best
+    hs = cmd.get_model("lig and elem H").atom
+    for n_atom in cmd.get_model("lig and elem N").atom:
+        for h_atom in hs:
+            if np.linalg.norm(np.subtract(h_atom.coord, n_atom.coord)) > 1.15:
+                continue
+            d, ang = hbond_geometry(n_atom.coord, h_atom.coord, acc[0])
+            if np.isnan(best["d_A"]) or d < best["d_A"]:
+                best = {
+                    "geometric": d <= HBOND_MAX_A and ang >= HBOND_MIN_DEG,
+                    "donor": n_atom.name,
+                    "d_A": round(d, 3),
+                    "angle_deg": round(ang, 1),
+                }
+    return best
+
+
+def _label(name, sel1, sel2, text, colour):
+    """Text label just off the midpoint of a dashed line, drawn in the scene."""
+    from pymol import cmd
+
+    a, b = cmd.get_coords(sel1)[0], cmd.get_coords(sel2)[0]
+    cmd.pseudoatom(name, pos=list((a + b) / 2), label=text)
+    cmd.hide("everything", name)
+    cmd.show("labels", name)
+    cmd.set("label_color", colour, name)
 
 
 def _camera(args):
@@ -399,7 +469,9 @@ def render(args):
         "stick_radius": 0.22,
         "sphere_scale": 0.32,
         "dash_gap": 0.25,
-        "dash_color": "magenta",
+        "label_size": 28,
+        "label_font_id": 7,
+        "label_position": (0.0, 0.9, 2.0),
         "depth_cue": 1,
     }
     for k, v in {**common, **STYLES[args.style]}.items():
@@ -412,14 +484,27 @@ def render(args):
     i, n = (int(x) for x in args.shard.split("/"))
     if i == 0:
         (png_dir / "view.txt").write_text(repr(view) + "\n")
+    if args.frames_per_window is not None:
+        per = {}
+        for r in rows:
+            per[r["window"]] = max(per.get(r["window"], 0), int(r["frame_in_window"]) + 1)
+        rows = [
+            r
+            for r in rows
+            if int(r["frame_in_window"]) >= per[r["window"]] - args.frames_per_window
+        ]
+    hb_rows = []
     for row in rows[i::n]:
         target = png_dir / row["png"]
         if target.exists() and args.skip_existing:
             continue
-        _setup_scene(row, out, args.style)
+        hb = _setup_scene(row, out, args.style)
+        hb_rows.append({"png": row["png"], "window": row["window"], **hb})
         cmd.set_view(view)
         cmd.png(str(target), width=args.width, height=args.height, dpi=150, ray=1)
         print("rendered", target.name, flush=True)
+    if hb_rows:
+        write_csv(png_dir / f"hbonds_{i}of{n}.csv", hb_rows)
 
 
 def main(argv=None):
@@ -454,6 +539,12 @@ def main(argv=None):
     r.add_argument("--shard", default="0/1", help="i/n: render rows i, i+n, ... (array jobs)")
     r.add_argument("--threads", type=int, default=0, help="PyMOL ray-tracing threads")
     r.add_argument("--skip-existing", action="store_true")
+    r.add_argument(
+        "--frames-per-window",
+        type=int,
+        default=None,
+        help="render only the last K manifest frames of each window",
+    )
     args = p.parse_args(argv)
     extract(args) if args.cmd == "extract" else render(args)
 

@@ -119,3 +119,13 @@ def test_mp4_written(tmp_path):
     mp4 = tmp_path / "out.mp4"
     dg.build(d, None, width=360, mp4=mp4)
     assert mp4.stat().st_size > 0
+
+
+def test_hbond_geometry():
+    # Linear N-H...N at 2.9 A: angle 180, distance 2.9.
+    d, ang = df.hbond_geometry([0, 0, 0], [1.0, 0, 0], [2.9, 0, 0])
+    assert d == pytest.approx(2.9)
+    assert ang == pytest.approx(180.0)
+    # H pointing away from the acceptor: angle well below the 120 degree cutoff.
+    d, ang = df.hbond_geometry([0, 0, 0], [-1.0, 0, 0], [2.9, 0, 0])
+    assert ang < 1.0

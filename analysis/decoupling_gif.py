@@ -39,11 +39,19 @@ def phase(row: dict) -> str:
     return "vdw"
 
 
-def read_manifest(render_dir: Path, png_dir: str = "png") -> list[dict]:
+def read_manifest(render_dir: Path, png_dir: str = "png", frames_per_window=None) -> list[dict]:
     rows = list(csv.DictReader((render_dir / "manifest.csv").open()))
     if not rows:
         raise ValueError("manifest.csv is empty")
     rows.sort(key=lambda r: (int(r["window"]), int(r["frame_in_window"])))
+    if frames_per_window is not None:
+        n_per = {}
+        for r in rows:
+            n_per[r["window"]] = max(n_per.get(r["window"], 0), int(r["frame_in_window"]) + 1)
+        # Keep the LAST k saved frames of each window (subsetting, never resampling).
+        rows = [
+            r for r in rows if int(r["frame_in_window"]) >= n_per[r["window"]] - frames_per_window
+        ]
     missing = [r["png"] for r in rows if not (render_dir / png_dir / r["png"]).is_file()]
     if missing:
         raise FileNotFoundError(f"{len(missing)} rendered frames missing, e.g. {missing[:3]}")
@@ -79,7 +87,7 @@ def compose(img: Image.Image, row: dict, width: int, crop: tuple | None) -> Imag
     img = img.convert("RGB")
     h = round(img.height * width / img.width)
     img = img.resize((width, h), Image.LANCZOS)
-    band = round(width * 0.17)
+    band = round(width * 0.215)
     canvas = Image.new("RGB", (width, h + band), "white")
     canvas.paste(img, (0, 0))
     d = ImageDraw.Draw(canvas)
@@ -108,7 +116,26 @@ def compose(img: Image.Image, row: dict, width: int, crop: tuple | None) -> Imag
             fill=col,
         )
     d.text((round(12 * s), cy + round(16 * s)), CAPTION, fill=(110, 110, 110), font=small)
+    legend(d, round(12 * s), cy + round(36 * s), s, small)
     return canvas
+
+
+RESTRAINT_RGB = (255, 0, 255)  # PyMOL magenta
+HBOND_RGB = (255, 128, 0)  # PyMOL yelloworange is close to this; orange reads better on white
+
+
+def legend(d, x, y, s, font):
+    """Key for the two dashed lines, so the restraint is not read as chemistry."""
+    items = [
+        (RESTRAINT_RGB, 9, "Boresch restraint (bias added by the method, ligand Br to Ala99 CA)"),
+        (HBOND_RGB, 4, "H-bond N-H...His102 ND1 (≤3.5 Å, ≥120°, while charges on)"),
+    ]
+    for k, (rgb, dash, text) in enumerate(items):
+        yy = y + k * round(17 * s)
+        mid = yy + round(7 * s)
+        for j in range(0, round(30 * s), round(2 * dash * s)):
+            d.line([x + j, mid, x + j + round(dash * s), mid], fill=rgb, width=max(2, round(3 * s)))
+        d.text((x + round(38 * s), yy), text, fill=(60, 60, 60), font=font)
 
 
 FIXED_COLOURS = (
@@ -116,6 +143,7 @@ FIXED_COLOURS = (
     + [(255, 255, 255), (30, 30, 30), (40, 80, 160), (110, 110, 110), (20, 20, 20)]
     + list(PHASE_COLOURS.values())
     + [(173, 216, 230), (26, 51, 230), (242, 166, 51), (48, 79, 247), (166, 41, 41)]
+    + [RESTRAINT_RGB, HBOND_RGB, (60, 60, 60)]
 )
 
 
@@ -195,15 +223,7 @@ def build(
     png_dir="png",
     mp4=None,
 ) -> float:
-    rows = read_manifest(render_dir, png_dir)
-    if frames_per_window is not None:
-        n_per = {}
-        for r in rows:
-            n_per[r["window"]] = max(n_per.get(r["window"], 0), int(r["frame_in_window"]) + 1)
-        # Keep the LAST k saved frames of each window (subsetting, never resampling).
-        rows = [
-            r for r in rows if int(r["frame_in_window"]) >= n_per[r["window"]] - frames_per_window
-        ]
+    rows = read_manifest(render_dir, png_dir, frames_per_window)
     frames = [compose(Image.open(render_dir / png_dir / r["png"]), r, width, crop) for r in rows]
     if mp4 is not None:
         write_mp4(frames, Path(mp4), frame_ms, hold_ms)
