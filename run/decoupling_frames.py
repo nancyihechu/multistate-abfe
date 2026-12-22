@@ -305,6 +305,21 @@ STYLES = {
         "specular": 0.2,
         "fog_start": 0.55,
     },
+    # Ribbon protein, ball-and-stick ligand and His102, smooth lighting, no outlines.
+    "ballstick": {
+        "ray_trace_mode": 0,
+        "ray_shadows": 0,
+        "light_count": 2,
+        "ambient": 0.35,
+        "direct": 0.55,
+        "reflect": 0.3,
+        "specular": 0.4,
+        "shininess": 40,
+        "cartoon_transparency": 0.55,
+        "cartoon_fancy_helices": 1,
+        "cartoon_smooth_loops": 1,
+        "fog_start": 0.5,
+    },
     # Cut-away molecular surface of the pocket, ray traced with shadows and soft
     # lighting. PyMOL's ambient_occlusion_mode affects only OpenGL drawing, not
     # ray tracing, so depth here comes from shadows, two lights and depth cue.
@@ -349,6 +364,12 @@ def _setup_scene(row, out, style):
     # Opacity follows vdW coupling. The decoupled ligand is still present and
     # restrained (it just no longer interacts), so it never disappears fully.
     cmd.set("stick_transparency", 0.8 * float(row["vdw_lambda"]), "lig")
+    if style == "ballstick":
+        his = "f and resi 102 and polymer and not name N+C+O"
+        cmd.show("spheres", f"lig or ({his})")
+        cmd.set("sphere_scale", 0.24, f"lig or ({his})")
+        cmd.set_bond("stick_radius", 0.14, f"lig or ({his})")
+        cmd.set("sphere_transparency", 0.8 * float(row["vdw_lambda"]), "lig")
 
     cmd.show("spheres", "f and resn WAT+SOL+HOH and name O+OW")
     cmd.color("lightblue", "f and resn WAT+SOL+HOH and name O+OW")
@@ -361,7 +382,6 @@ def _setup_scene(row, out, style):
         cmd.hide("labels", "spring")
         cmd.set("dash_color", "magenta", "spring")
         cmd.set("dash_radius", 0.02 + 0.06 * bonded, "spring")
-        _label("lab_spring", "lig and b > 0.5", "f and polymer and b > 0.5", "restraint", "purple")
 
     hb = hbond_to_his102(cmd)
     # Drawn only while the ligand still carries charges: with coul-lambda = 1 the
@@ -376,13 +396,6 @@ def _setup_scene(row, out, style):
         cmd.set("dash_radius", 0.06, "hbond")
         cmd.set("dash_gap", 0.12, "hbond")
         cmd.set("dash_length", 0.12, "hbond")
-        _label(
-            "lab_hbond",
-            f"lig and name {hb['donor']}",
-            "f and resi 102 and polymer and name ND1",
-            "H-bond",
-            "orange",
-        )
     return hb
 
 
@@ -419,17 +432,6 @@ def hbond_to_his102(cmd):
                     "angle_deg": round(ang, 1),
                 }
     return best
-
-
-def _label(name, sel1, sel2, text, colour):
-    """Text label just off the midpoint of a dashed line, drawn in the scene."""
-    from pymol import cmd
-
-    a, b = cmd.get_coords(sel1)[0], cmd.get_coords(sel2)[0]
-    cmd.pseudoatom(name, pos=list((a + b) / 2), label=text)
-    cmd.hide("everything", name)
-    cmd.show("labels", name)
-    cmd.set("label_color", colour, name)
 
 
 def _camera(args):
@@ -469,9 +471,6 @@ def render(args):
         "stick_radius": 0.22,
         "sphere_scale": 0.32,
         "dash_gap": 0.25,
-        "label_size": 28,
-        "label_font_id": 7,
-        "label_position": (0.0, 0.9, 2.0),
         "depth_cue": 1,
     }
     for k, v in {**common, **STYLES[args.style]}.items():
