@@ -76,22 +76,36 @@ def label(row: dict) -> tuple[str, str]:
         detail = f"charge λ = {float(row['coul_lambda']):.2f}"
     else:
         detail = f"vdW λ = {float(row['vdw_lambda']):.2f}"
-    n = int(row["site_waters"])
-    water = f"waters in ligand site (this frame): {n}"
+    water = (
+        row.get("water_text") or f"waters in ligand site (this frame): {int(row['site_waters'])}"
+    )
     return f"{PHASE_TEXT[ph]}    window {w:02d}/{N_COMPLEX - 1}   {detail}", water
 
 
-def compose(img: Image.Image, row: dict, width: int, crop: tuple | None) -> Image.Image:
+def compose(
+    img: Image.Image,
+    row: dict,
+    width: int,
+    crop: tuple | None,
+    title: str | None = None,
+    notes: tuple = (),
+    restraint: bool = True,
+) -> Image.Image:
     if crop:
         img = img.crop(crop)
     img = img.convert("RGB")
     h = round(img.height * width / img.width)
     img = img.resize((width, h), Image.LANCZOS)
-    band = round(width * 0.215)
-    canvas = Image.new("RGB", (width, h + band), "white")
-    canvas.paste(img, (0, 0))
-    d = ImageDraw.Draw(canvas)
     s = width / 720
+    n_legend = 2 if restraint else 1
+    band = round(width * 0.17) + round(17 * s) * (n_legend + len(notes)) + round(6 * s)
+    head = round(30 * s) if title else 0
+    canvas = Image.new("RGB", (width, head + h + band), "white")
+    canvas.paste(img, (0, head))
+    d = ImageDraw.Draw(canvas)
+    if title:
+        d.text((round(12 * s), round(6 * s)), title, fill=(20, 20, 20), font=_font(round(18 * s)))
+    h += head
     big, small = _font(round(17 * s)), _font(round(13 * s))
     line1, line2 = label(row)
     y = h + round(6 * s)
@@ -116,26 +130,57 @@ def compose(img: Image.Image, row: dict, width: int, crop: tuple | None) -> Imag
             fill=col,
         )
     d.text((round(12 * s), cy + round(16 * s)), CAPTION, fill=(110, 110, 110), font=small)
-    legend(d, round(12 * s), cy + round(36 * s), s, small)
+    yl = legend(d, round(12 * s), cy + round(36 * s), s, small, restraint)
+    for k, note in enumerate(notes):
+        d.text((round(12 * s), yl + k * round(17 * s)), note, fill=(60, 60, 60), font=small)
     return canvas
+
+
+def pair_image(img_l, img_r, width, crop_l, crop_r, title_l, title_r, gap=8):
+    """Two panels side by side, each with its own title line, on one white canvas."""
+    pw = (width - gap) // 2
+    s = width / 720
+    panels = []
+    for img, crop in ((img_l, crop_l), (img_r, crop_r)):
+        img = (img.crop(crop) if crop else img).convert("RGB")
+        panels.append(img.resize((pw, round(img.height * pw / img.width)), Image.LANCZOS))
+    head = round(22 * s)
+    canvas = Image.new("RGB", (width, head + max(p.height for p in panels)), "white")
+    d = ImageDraw.Draw(canvas)
+    font = _font(round(12.5 * s))
+    for k, (p, t) in enumerate(zip(panels, (title_l, title_r), strict=True)):
+        x = k * (pw + gap)
+        canvas.paste(p, (x, head))
+        d.text((x + round(4 * s), round(4 * s)), t, fill=(20, 20, 20), font=font)
+    return canvas
+
+
+def read_pair(left: Path, right: Path, png_dir: str, frames_per_window):
+    rows_l = read_manifest(left, png_dir, frames_per_window)
+    rows_r = read_manifest(right, png_dir, frames_per_window)
+    if [(r["window"], r["frame_in_window"]) for r in rows_l] != [
+        (r["window"], r["frame_in_window"]) for r in rows_r
+    ]:
+        raise ValueError("left and right manifests do not have the same windows and frames")
+    return rows_l, rows_r
 
 
 RESTRAINT_RGB = (255, 0, 255)  # PyMOL magenta
 HBOND_RGB = (255, 128, 0)  # PyMOL yelloworange is close to this; orange reads better on white
 
 
-def legend(d, x, y, s, font):
-    """Key for the two dashed lines, so the restraint is not read as chemistry."""
-    items = [
-        (RESTRAINT_RGB, 9, "Boresch restraint (bias added by the method, ligand Br to Ala99 CA)"),
-        (HBOND_RGB, 4, "H-bond N-H...His102 ND1 (≤3.5 Å, ≥120°, while charges on)"),
-    ]
+def legend(d, x, y, s, font, restraint=True):
+    """Key for the dashed lines. Returns the y just below the last entry."""
+    items = [(HBOND_RGB, 4, "H-bond to His102 (drawn while the ligand still has its charges)")]
+    if restraint:
+        items.insert(0, (RESTRAINT_RGB, 9, "Boresch restraint"))
     for k, (rgb, dash, text) in enumerate(items):
         yy = y + k * round(17 * s)
         mid = yy + round(7 * s)
         for j in range(0, round(30 * s), round(2 * dash * s)):
             d.line([x + j, mid, x + j + round(dash * s), mid], fill=rgb, width=max(2, round(3 * s)))
         d.text((x + round(38 * s), yy), text, fill=(60, 60, 60), font=font)
+    return y + len(items) * round(17 * s)
 
 
 FIXED_COLOURS = (
@@ -222,9 +267,43 @@ def build(
     frames_per_window=None,
     png_dir="png",
     mp4=None,
+    title=None,
+    notes=(),
+    restraint=True,
+    pair=None,
 ) -> float:
+    if pair is not None:
+        right, crop_r, title_l, title_r, names = pair
+        rows_l, rows_r = read_pair(render_dir, right, png_dir, frames_per_window)
+        frames = []
+        for rl, rr in zip(rows_l, rows_r, strict=True):
+            img = pair_image(
+                Image.open(render_dir / png_dir / rl["png"]),
+                Image.open(right / png_dir / rr["png"]),
+                width,
+                crop,
+                crop_r,
+                title_l,
+                title_r,
+            )
+            row = dict(rl)
+            row["water_text"] = (
+                f"waters in ligand site (this frame): {names[0]} {int(rl['site_waters'])}, "
+                f"{names[1]} {int(rr['site_waters'])}"
+            )
+            frames.append(compose(img, row, width, None, None, notes, restraint))
+        return _write(frames, out, colours, frame_ms, hold_ms, max_mb, allow_large, mp4)
     rows = read_manifest(render_dir, png_dir, frames_per_window)
-    frames = [compose(Image.open(render_dir / png_dir / r["png"]), r, width, crop) for r in rows]
+    frames = [
+        compose(
+            Image.open(render_dir / png_dir / r["png"]), r, width, crop, title, notes, restraint
+        )
+        for r in rows
+    ]
+    return _write(frames, out, colours, frame_ms, hold_ms, max_mb, allow_large, mp4)
+
+
+def _write(frames, out, colours, frame_ms, hold_ms, max_mb, allow_large, mp4):
     if mp4 is not None:
         write_mp4(frames, Path(mp4), frame_ms, hold_ms)
     if out is None:
@@ -277,6 +356,16 @@ def main(argv=None):
         help="use only the last K rendered frames of each window (default: all)",
     )
     p.add_argument("--png-dir", default="png", help="subfolder of render_dir holding the PNGs")
+    p.add_argument("--title", default=None, help="header line above the image")
+    p.add_argument("--note", action="append", default=[], help="extra line under the legend")
+    p.add_argument("--no-restraint", action="store_true", help="frames rendered without the line")
+    p.add_argument("--right", type=Path, default=None, help="second render dir: side-by-side mode")
+    p.add_argument("--right-crop", type=int, nargs=4, default=None, metavar=("L", "T", "R", "B"))
+    p.add_argument("--left-title", default="", help="panel title (side-by-side mode)")
+    p.add_argument("--right-title", default="", help="panel title (side-by-side mode)")
+    p.add_argument(
+        "--names", nargs=2, default=("left", "right"), help="short names for the water line"
+    )
     p.add_argument("--mp4", type=Path, default=None, help="also write a full-colour MP4 here")
     p.add_argument("--no-gif", action="store_true", help="write only the MP4")
     p.add_argument("--max-mb", type=float, default=5.0)
@@ -295,6 +384,18 @@ def main(argv=None):
         a.frames_per_window,
         a.png_dir,
         a.mp4,
+        a.title,
+        tuple(a.note),
+        not a.no_restraint,
+        None
+        if a.right is None
+        else (
+            a.right,
+            tuple(a.right_crop) if a.right_crop else None,
+            a.left_title,
+            a.right_title,
+            a.names,
+        ),
     )
     if not a.no_gif:
         print(f"wrote {a.out} ({mb:.2f} MB)")

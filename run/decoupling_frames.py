@@ -340,7 +340,7 @@ STYLES = {
 }
 
 
-def _setup_scene(row, out, style):
+def _setup_scene(row, out, style, show_restraint=True):
     from pymol import cmd
 
     cmd.delete("all")
@@ -377,7 +377,7 @@ def _setup_scene(row, out, style):
     cmd.color("marine", "f and b > 1.5")  # site waters, counted in extract
 
     bonded = float(row["bonded_lambda"])
-    if bonded > 0:
+    if bonded > 0 and show_restraint:
         cmd.distance("spring", "lig and b > 0.5", "f and polymer and b > 0.5")
         cmd.hide("labels", "spring")
         cmd.set("dash_color", "magenta", "spring")
@@ -497,7 +497,7 @@ def render(args):
         target = png_dir / row["png"]
         if target.exists() and args.skip_existing:
             continue
-        hb = _setup_scene(row, out, args.style)
+        hb = _setup_scene(row, out, args.style, not args.no_restraint)
         hb_rows.append({"png": row["png"], "window": row["window"], **hb})
         cmd.set_view(view)
         cmd.png(str(target), width=args.width, height=args.height, dpi=150, ray=1)
@@ -538,6 +538,11 @@ def main(argv=None):
     r.add_argument("--shard", default="0/1", help="i/n: render rows i, i+n, ... (array jobs)")
     r.add_argument("--threads", type=int, default=0, help="PyMOL ray-tracing threads")
     r.add_argument("--skip-existing", action="store_true")
+    r.add_argument(
+        "--no-restraint",
+        action="store_true",
+        help="do not draw the Boresch restraint line (it is still in the simulation)",
+    )
     r.add_argument(
         "--frames-per-window",
         type=int,
