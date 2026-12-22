@@ -1,9 +1,5 @@
 # multistate-abfe
 
-![Animated summary: 4-bromoimidazole tautomers in T4 lysozyme L99A/M102H and the combined binding free energy](docs/img/t4l_tautomer_summary.gif)
-
-*The project so far: the two NH tautomers of 4-bromoimidazole next to His102 in T4 lysozyme L99A/M102H, each simulated separately (ΔG_bind −6.74 and −3.83 kcal/mol; they do not interconvert in the simulations; the 5-bromo pose is drawn schematically, while in both simulated 5-bromo poses its NH sits next to His102), combined using their populations in water (97 : 3) into −6.72 kcal/mol, which overbinds the ITC value of −4.78 by 1.94 kcal/mol.*
-
 ![CI](https://img.shields.io/badge/CI-not%20yet%20wired-lightgrey)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -37,7 +33,9 @@ composition is set by the pH and the pKa, and whose best binder may not be its m
 The gap between those two quantities is a population penalty of 1.37 kcal/mol per factor of ten of
 under-population at 300 K, and single-state ABFE throws it away silently.
 
-*(pending — schematic: solution weights vs bound populations goes here)*
+![Schematic of the multistate idea: 4-bromoimidazole tautomers in T4 lysozyme L99A/M102H and the combined binding free energy](docs/img/t4l_tautomer_summary.gif)
+
+*Schematic illustration of the multistate idea, not simulation output. The numbers are real: the two NH tautomers of 4-bromoimidazole next to His102 in T4 lysozyme L99A/M102H, each simulated separately (ΔG_bind −6.74 and −3.83 kcal/mol; they do not interconvert in the simulations), combined using their populations in water (97 : 3) into −6.72 kcal/mol, which overbinds the ITC value of −4.78 by 1.94 kcal/mol. The 5-bromo pose is drawn schematically, while in both simulated 5-bromo poses its NH sits next to His102.*
 
 ## The method
 
