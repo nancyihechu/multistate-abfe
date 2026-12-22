@@ -40,8 +40,8 @@ Single-state ABFE assumes you guessed the ligand's protonation or tautomeric sta
 then computes the free energy of transferring *that* species from water into the pocket. The assay
 measured something else: the transfer of whatever is in the tube, which is a mixture whose
 composition is set by the pH and the pKa, and whose best binder may not be its most populated member.
-The gap between those two quantities is a population penalty of 1.37 kcal/mol per factor of ten of
-under-population at 300 K, and single-state ABFE throws it away silently.
+The gap between those two quantities is a population penalty of 1.36 kcal/mol per factor of ten of
+under-population at 298 K, and single-state ABFE throws it away silently.
 
 ![Schematic of the multistate idea: 4-bromoimidazole tautomers in T4 lysozyme L99A/M102H and the combined binding free energy](docs/img/t4l_tautomer_summary.gif)
 
@@ -186,8 +186,9 @@ their data paths and SLURM account from environment variables.
 1. **`analysis/multistate.py` + `tests/test_multistate.py` + `docs/THEORY.md`** — done, driven by synthetic per-state ΔGs so the formalism is demonstrable before a nanosecond of
    MD runs.
 2. **`analysis/restraints.py` + `tests/test_restraints.py`** — done. Boresch standard-state
-   correction, refactored from the existing working script, pinned to its reference numbers (at
-   300 K; the default is now the 298 K production temperature). Whole suite: 122 tests + 2 doctests
+   correction, refactored from the existing working script, pinned to the phenol pilot reference numbers at
+   298 K (+7.162 kcal/mol); one force-constant scaling check stays at the legacy script's
+   300 K on purpose. Whole suite: 156 tests + 2 doctests
    green (`make test`).
 3. **Simulations, first round** — done (one replicate each; scripts in `setup/` and `run/`): phenol
    pilot in T4L L99A/M102Q; switch to T4L L99A/M102H; phenol and 4-bromoimidazole (two tautomers,
@@ -251,7 +252,7 @@ Read this section before the figures, not after.
 - **pKa and tautomer solution offsets are inputs with their own uncertainty, and a wrong pKa moves
   the answer.** Sources are recorded in `config/states.yaml` and the uncertainty is propagated, but
   propagating an uncertainty is not the same as being right: a predicted pKa with ±1 unit of error is
-  a ±1.37 kcal/mol input uncertainty, frequently larger than the MBAR error it is combined with, and
+  a ±1.36 kcal/mol input uncertainty, frequently larger than the MBAR error it is combined with, and
   pKa predictors are systematically worse for the fused heteroaromatics that medicinal chemistry
   actually makes. Worse, the dependence is nonlinear — §6.2 of THEORY.md shows the analytic error
   estimate is not even a bound in a known direction once $\sigma_{pK_a}$ approaches the gaps between

@@ -21,7 +21,7 @@ is why you cannot average the per-state Delta G values. You have to average the
 
 The weight :math:`w_i` is the fraction of **free** ligand in state *i* at the
 simulation pH. A state that binds brilliantly but is 1% populated pays
-:math:`k_BT \ln(1/0.01) \approx 2.7` kcal/mol at 300 K for the privilege of
+:math:`k_BT \ln(1/0.01) \approx 2.7` kcal/mol at 298 K for the privilege of
 existing. That penalty is the cost of being in the right state, and single-state
 ABFE silently throws it away.
 
@@ -218,14 +218,14 @@ def solution_offset_from_pka(
 
     Examples
     --------
-    Basic amine, conjugate acid pKa 8.3, at pH 7.4 and 300 K. The cation should
+    Basic amine, conjugate acid pKa 8.3, at pH 7.4 and 298 K. The cation should
     be *favoured* (pKa above pH), so its offset relative to the neutral
     reference is negative:
 
-    >>> round(solution_offset_from_pka(8.3, 7.4, 300.0, proton_delta=+1), 4)
-    -1.2354
+    >>> round(solution_offset_from_pka(8.3, 7.4, 298.0, proton_delta=+1), 4)
+    -1.2272
 
-    One pH unit is worth ln(10) kT = 1.373 kcal/mol at 300 K.
+    One pH unit is worth ln(10) kT = 1.364 kcal/mol at 298 K.
     """
     if proton_delta not in (-1, +1):
         raise ValueError(
@@ -241,7 +241,7 @@ def pka_err_to_offset_err(pKa_err: float, temperature_K: float) -> float:
 
     The map from pKa to offset is linear, so this is exact:
     :math:`\sigma_{\Delta G} = \ln(10)\,k_BT\,\sigma_{pK_a}`.
-    At 300 K, a 1-unit pKa uncertainty is 1.373 kcal/mol -- which is why a
+    At 298 K, a 1-unit pKa uncertainty is 1.364 kcal/mol -- which is why a
     predicted pKa with +/- 1 unit of error is a *big* input uncertainty, often
     larger than the MBAR error on the ABFE itself.
     """
@@ -288,7 +288,7 @@ def combine(
 
     Implemented in log space (log-sum-exp with a max shift). Doing this naively
     in linear space overflows for the deeply-bound states that matter:
-    :math:`e^{+\beta \cdot 15\ \mathrm{kcal/mol}} \approx 10^{11}` at 300 K, and
+    :math:`e^{+\beta \cdot 15\ \mathrm{kcal/mol}} \approx 10^{11}` at 298 K, and
     it gets worse for the per-leg numbers.
 
     Returns

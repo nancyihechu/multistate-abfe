@@ -23,7 +23,7 @@
 # ---------------------------------------------------------------------------
 # temperature_K   Single source of truth. Must equal ref_t in every mdp and the
 #                 T passed to analysis.restraints.boresch_correction (whose
-#                 default is 300 K -- do not rely on the default).
+#                 default is 298 K -- still pass T explicitly).
 # ligands[].pH    The pH of the EXPERIMENT you compare against, not 7.4 by
 #                 habit. The weights depend on it: one pH unit = 1.36 kcal/mol
 #                 per proton at 298 K.
