@@ -577,3 +577,13 @@ Copied `$T5/site_water_summary.csv` to
 this report; `docs/OPENCODE_DECOUPLING_PAIR.md` was deleted in the same commit
 because every step succeeded. Pushed to the same branch without merging or
 touching `main`.
+
+### Outcome (Claude, 2026-12-22)
+
+All titles and notes on the side-by-side GIF match `docs/M102H_BROMO_PRODUCTION_REPORT.md` and
+`results/tautomer_breakdown.csv`. The README banner now uses
+`docs/img/decoupling_bromo_pair.gif`. Its left panel uses the same frames as
+`docs/img/decoupling_T4_v2.gif`, so that single-panel candidate was dropped from the repo before
+merging. `docs/img/decoupling_T4.gif` (the earlier cartoon version) is kept. Known limitation:
+each leg's camera comes from its own window 00 after a fit to that leg's own reference, so the
+two panels show the pocket from different angles.
