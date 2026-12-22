@@ -207,7 +207,7 @@ ligands:
         net_charge: 0
         smiles: "Brc1cnc[nH]1"   # 5-bromo-1H-imidazole; H on N06 (next to C-Br)
         simulate: true
-        # C7 computed both estimates in water; choice/error bar left pending for Nancy.
+        # C7 computed both estimates in water; choice/error bar still open.
         offset:
           value_kcal: null
           err_kcal: null

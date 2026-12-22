@@ -177,7 +177,7 @@ N06–ND1 below 3.5 Å. This mobile trajectory did not enter the MBAR inputs.
   alone would miss interrupted segments. For 11 restarted production
   windows the checkpoint step × 2 fs plus logged duration totals 4 ns.
 
-## Windows I would extend
+## Candidate windows for extension
 
 Proposal only. First add 2 ns to T5(ii) 14–19, covering the charge-decoupling
 drift and the change in water contacts (6 windows, ~2.1 GPU-hours). Next

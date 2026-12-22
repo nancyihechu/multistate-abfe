@@ -146,7 +146,7 @@ in one project is a trap: AM1-BCC charges are not guaranteed identical across
 major versions, so a microstate parametrised later in the *analysis* env would
 not be strictly comparable to this pilot. Either pin `abfe-setup` to 23.6, or
 drop AmberTools from `environment.yml` (it is only there for `setup/`, which the
-analysis env never runs). Recommend the latter. **Nancy decides.**
+analysis env never runs). The latter is recommended; not yet decided.
 
 ## Hardware notes
 
