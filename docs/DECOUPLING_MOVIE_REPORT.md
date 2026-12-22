@@ -380,3 +380,81 @@ The surface MP4 and GIF were not merged into the repo, to keep 5 MB of unused
 binaries out of the public history. They remain on the cluster under
 `$DATA/09_decoupling_movie/` and in the project's shared files. The renderer's
 `--style surface` option stays in the code, documented by this result.
+
+## 8. Ball-and-stick re-render
+
+Candidate replacement GIF for the README (separate file; `docs/img/decoupling_T4.gif`
+and `README.md` left untouched). Re-rendered the 68 existing frames (last 2 per
+window) with `--style ballstick`, which draws the protein as a ribbon without
+outlines and the ligand and His102 as ball-and-stick, keeps the magenta Boresch
+restraint dashed line, and adds an orange dashed N-H...His102 ND1 H-bond line
+only when N...ND1 is <= 3.5 A, N-H...ND1 >= 120 deg and the ligand still carries
+charges (`coul_lambda < 1`). A fixed legend under the progress strip in the GIF
+explains both dashed lines.
+
+### Render (job 20240075)
+
+SLURM job **20240075**, 1 node / 4 cores / 8 GB / 1 h on a CPU partition with
+account `$SLURM_ACCOUNT`, elapsed **00:07:31**, COMPLETED. Ran in the
+`~/.conda/envs/abfe-movie` environment from the repo root with `DATA` set:
+
+```bash
+OUT=$DATA/09_decoupling_movie/T4_complex
+python run/decoupling_frames.py render --out $OUT --style ballstick --png-dir png_v2 \
+    --frames-per-window 2 --threads 4
+```
+
+Output under `$DATA/09_decoupling_movie/T4_complex/png_v2/`: **68 PNGs**
+(the last two manifest frames of each of the 34 windows), plus
+`hbonds_0of1.csv`. No script was edited.
+
+Visual check (step 2, full 1440 x 1080 PNGs):
+
+- `w00_f3.png`: ligand and His102 are both clearly visible as ball-and-stick
+  models in front of the ribbon, neither hidden nor clipped; the orange dashed
+  H-bond is drawn from the ligand N-H to His102 ND1.
+- `w33_f3.png`: the ligand is semi-transparent because `vdW = 1.00` but still
+  readable, His102 is fully visible as ball-and-stick, and the magenta dashed
+  restraint is drawn with no orange H-bond line. No water spheres appear in
+  either frame because no water lies inside the 7 A PDB shell in the rendered
+  frames.
+
+### H-bond geometry across the rendered frames
+
+Copied `png_v2/hbonds_0of1.csv` to
+`results/decoupling/hbonds_rendered_frames.csv` (68 rows). Counts by phase:
+
+| Phase | Windows | Rendered frames | H-bond drawn | N...ND1 among drawn, A (min / median / max) |
+|---|---|---|---|---|
+| Restraints | 0-14 | 30 | 29 | 2.925 / 3.075 / 3.288 |
+| Charges | 15-18 | 8 | 3 | 2.841 / 3.059 / 3.392 |
+| vdW | 19-33 | 30 | 0 | n/a (no drawn frames) |
+
+One restraint-phase frame (window 05) fails the 3.5 A / 120 deg geometric test
+(3.592 A). In the charges phase, 4 frames meet the geometry test but only 3 are
+drawn because window 18 has `coul_lambda = 1.00` (charges fully off); its
+geometric frame is not drawn by design. In the vdW phase, 8 frames meet the
+distance/angle geometry test, but none is drawn because `coul_lambda = 1.00`
+throughout, so every frame is a contact rather than an H-bond. Across all
+rendered frames of each phase the N...ND1 ranges are: restraints 2.925-3.592 A
+(median 3.080), charges 2.841-3.794 A (median 3.497), vdW 2.425-4.842 A (median
+3.660).
+
+### GIF assembly
+
+Ran on the login shell (5.5 s, under the one-minute rule):
+
+```bash
+python -m analysis.decoupling_gif $OUT --png-dir png_v2 \
+    --out docs/img/decoupling_T4_v2.gif --frames-per-window 2 --colours 128 \
+    --crop 360 300 1080 800 --width 640
+```
+
+Result: `docs/img/decoupling_T4_v2.gif`, **3.47 MB** (under 5 MB, so the
+`--colours 96` fallback was not needed), 68 frames, 640 x 582. First and last
+frames were inspected: labels, progress strip and two-line legend are present,
+and the magenta restraint and orange H-bond lines match the frames.
+
+Committed with this report and the CSV; `docs/OPENCODE_DECOUPLING_V2.md` was
+deleted in the same commit because every step succeeded. `docs/img/decoupling_T4.gif`
+was not touched and the branch was pushed without merging or touching `main`.
