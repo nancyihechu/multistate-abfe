@@ -356,8 +356,27 @@ the Part A GIF.
 
 ### Files committed
 
-`docs/img/decoupling_T4_hq.gif`, `docs/img/decoupling_T4_hq.mp4` (under the
+On the cluster branch: `docs/img/decoupling_T4_hq.gif`, `docs/img/decoupling_T4_hq.mp4` (under the
 25 MB limit), this report, and deletion of `docs/OPENCODE_DECOUPLING_HQ.md`
 because Parts A and B both succeeded. Not committed: the 408 PNGs, the PDB
 frames and `site_water.csv`, which stay under `$DATA/09_decoupling_movie/`.
-The branch was pushed without merging and `main` was not touched.
+The branch was pushed without merging and `main` was not touched. (The two
+binaries were later left out of the merge; see the review below.)
+
+### Review of the high-quality render (Claude, 2026-12-22)
+
+The run itself is clean: B1 reproduced the site-water table byte for byte, all
+408 frames rendered with one camera, and the crop was checked on every frame.
+The **surface style did not work visually**, though, and it is not used in the
+README. With the near clipping plane 2.5 Å in front of the ligand, most of the
+view is the flat cut face of the protein (`ray_interior_color`), broken by white
+patches where the cut passes through empty space. It reads as an abstract cut
+section rather than a pocket, and it carries less 3D information than the
+cartoon version. As above, it also shows no water at all: in the rendered frames
+no water oxygen came within 7 Å of the site centre, so there was none to draw.
+
+Decision: the README keeps `docs/img/decoupling_T4.gif` (cartoon style, Part A).
+The surface MP4 and GIF were not merged into the repo, to keep 5 MB of unused
+binaries out of the public history. They remain on the cluster under
+`$DATA/09_decoupling_movie/` and in the project's shared files. The renderer's
+`--style surface` option stays in the code, documented by this result.
