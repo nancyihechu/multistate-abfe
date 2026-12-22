@@ -233,3 +233,131 @@ from the assembly step, not from the data:
 
 The re-assembly needs the PNGs that stay on the cluster: one CPU command,
 seconds, no re-render.
+
+## 7. High-quality render
+
+Prompt: `docs/OPENCODE_DECOUPLING_HQ.md`. All commands below ran from the repo
+root with `DATA` set to the production data root and the `abfe-movie`
+environment at `~/.conda/envs/abfe-movie` (MDAnalysis 2.11.0, PyMOL 3.1.0,
+Pillow 13.0.0, ffmpeg added with `conda install -y -n abfe-movie
+--override-channels -c conda-forge ffmpeg`). Jobs used the CPU `general`
+partition with account `$SLURM_ACCOUNT`; no GPUs. New output stays under
+`$DATA/09_decoupling_movie/`.
+
+### Part A: README GIF re-assembled with the palette fix
+
+```bash
+OUT=$DATA/09_decoupling_movie/T4_complex
+python -m analysis.decoupling_gif $OUT --out docs/img/decoupling_T4.gif \
+    --frames-per-window 2 --colours 128 --crop 360 300 1080 800 --width 640
+```
+
+Ran on the login shell in **3 s** (under the one-minute rule). Result:
+`docs/img/decoupling_T4.gif`, **3.23 MB**, 68 frames, 640 x 553. No size-step
+retry was needed. Committed and pushed as `3e8069e` before starting Part B.
+
+### B1: extract 12 frames per window
+
+Job **20239241**, 1 node / 4 cores / 8 GB / 1 h, elapsed **00:15:27**,
+COMPLETED. Command:
+
+```bash
+HQ=$DATA/09_decoupling_movie/T4_complex_hq
+python run/decoupling_frames.py extract $DATA/07_prod_bromo --leg T4_complex \
+    --restraints $DATA/05_restraints_T4/restraints.json \
+    --out $HQ --frames-per-window 12 --water-resname WAT
+```
+
+Wrote 408 PDB frames (12 per window) and 13,634 site-water rows.
+`$HQ/site_water_summary.csv` is **byte-identical** (`cmp`) to
+`results/decoupling/site_water_summary.csv`; same frames, same definitions.
+`$HQ/meta.json` reports the same site centre and radii as the first run.
+
+### B2: two-frame surface test and camera
+
+Test job **20239358**, 1 node / 4 cores / 8 GB / 1 h, elapsed **00:01:13**.
+Command:
+
+```bash
+python run/decoupling_frames.py render --out $HQ --style surface --png-dir png_hq \
+    --width 1920 --height 1440 --threads 4 --shard 0/204 --front-cut 2.5
+```
+
+This rendered `w00_f0.png` and `w17_f0.png`. Time per frame from the file
+timestamps: **40.8 s** for the first (includes startup) and **29.5 s** for the
+second, average **35.2 s**. The pocket is cut open as a grey surface; the
+ligand and His102 sticks are fully visible at `--front-cut 2.5` (not hidden,
+not sliced), so 2.5 was kept. Two extra probe renders at `--front-cut 3.5`
+and `4.5` (job **20239567**, 1 node / 4 cores / 8 GB / 1 h, elapsed
+**00:01:26**) also kept the ligand intact.
+
+**Water visibility does not match the prompt's expectation.** No blue water
+spheres appear in any of the 408 rendered frames, including `w00_f0` and
+`w17_f0`. This is not a camera problem: `write_pdb` includes only water
+oxygens within 7.0 A of the site centre, and **none of the 408 selected
+frames has a water inside that shell**, so none of the PDBs contains a `WAT`
+record (`grep -l WAT` matched 0 of 408). The nearest water in window 00 is
+7.35 A from the site centre. Across the full trajectories, 92 of 13,634 frames
+do have a water within 7.0 A (windows 12, 15, 23, 27, 28 and 31), but all of
+those are earlier frames, not among the last 12 per window that were
+rendered. Changing `--front-cut` cannot bring them back, and the script was
+not edited. The absence of water spheres is consistent with the measured
+result: no water entered the ligand site in any frame.
+
+### B3: render all 408 frames
+
+The two B2 test images were deleted first (`rm $HQ/png_hq/*.png`) so
+`--skip-existing` could not keep a frame from another `--front-cut`. SLURM
+array **20239393_[0-7]**, 8 tasks, each 1 node / 4 cores / 8 GB / 1 h
+(1.5 x 26.3 s/frame x 51 frames = 33.5 min, so 1 h satisfies the rule).
+Each task ran:
+
+```bash
+python run/decoupling_frames.py render --out $HQ --style surface --png-dir png_hq \
+    --width 1920 --height 1440 --threads 4 --front-cut 2.5 \
+    --shard ${SLURM_ARRAY_TASK_ID}/8 --skip-existing
+```
+
+Task wall times: 22:33, 21:32, 20:20, 20:48, 23:18, 24:42, 22:53, 22:45
+(51 frames each, mean **26.3 s/frame**). All tasks COMPLETED and
+`$HQ/png_hq/` holds exactly **408 PNGs**. The camera is computed from window
+00 frame 0 in every task, so all frames share one view.
+
+### B4: assemble MP4 and candidate GIF
+
+Job **20239573**, 1 node / 4 cores / 16 GB / 1 h, elapsed **00:00:59**.
+The crop was chosen in the 1920 x 1440 renders as
+**`--crop 511 379 1361 1013`** (850 x 634). To choose and check it, the
+saturated-pixel mask (ligand, His102 N, magenta restraint dashes) was measured
+on all 408 PNGs: its union bounding box is x 571-1301, y 439-953, and the crop
+leaves a **60 px margin** on every side. No water pixels exist in these frames
+(see B2). The first and last GIF frames were also inspected visually; the
+ligand, His102 and progress labels are inside the crop throughout. Commands
+(with `~/.conda/envs/abfe-movie/bin` on `PATH` so `ffmpeg` is found):
+
+```bash
+python -m analysis.decoupling_gif $HQ --png-dir png_hq --no-gif \
+    --mp4 docs/img/decoupling_T4_hq.mp4 --width 1280 --frame-ms 70 \
+    --crop 511 379 1361 1013
+python -m analysis.decoupling_gif $HQ --png-dir png_hq \
+    --out docs/img/decoupling_T4_hq.gif --frames-per-window 2 \
+    --colours 128 --width 640 --crop 511 379 1361 1013
+```
+
+Results, both under their limits with no retries:
+
+- `docs/img/decoupling_T4_hq.mp4`: **3.88 MB**, H.264, 1280 x 1174,
+  448 encoded frames (408 + held first/last), 31.36 s.
+- `docs/img/decoupling_T4_hq.gif`: **1.41 MB**, 68 frames (last 2 per
+  window), 640 x 586, 128 colours.
+
+`docs/img/decoupling_T4.gif` was not overwritten; the README still points at
+the Part A GIF.
+
+### Files committed
+
+`docs/img/decoupling_T4_hq.gif`, `docs/img/decoupling_T4_hq.mp4` (under the
+25 MB limit), this report, and deletion of `docs/OPENCODE_DECOUPLING_HQ.md`
+because Parts A and B both succeeded. Not committed: the 408 PNGs, the PDB
+frames and `site_water.csv`, which stay under `$DATA/09_decoupling_movie/`.
+The branch was pushed without merging and `main` was not touched.
