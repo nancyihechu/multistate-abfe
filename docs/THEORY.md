@@ -43,8 +43,15 @@ that does not interconvert on the simulation timescale: a protonation state, a t
 | $G_i^{\text{cplx}}$ | free energy of state $i$ bound in the protein complex |
 | $\Delta G_i = G_i^{\text{cplx}} - G_i^{\text{sol}}$ | the per-state ABFE — **this is what one ABFE calculation gives you** |
 
-Throughout, $\beta = 1/k_BT$ and $k_BT = 0.596161$ kcal/mol at 300 K. Every energy in the analysis
-layer is kcal/mol (see `analysis/units.py`).
+Throughout, $\beta = 1/k_BT$ and $k_BT = 0.592187$ kcal/mol at 298 K, the temperature every
+simulation and analysis in this project uses (chosen to match the ITC reference data, measured at
+25 °C). Every energy in the analysis layer is kcal/mol (see `analysis/units.py`).
+
+One exception, on purpose: the synthetic examples in the test suite (`tests/test_multistate.py`,
+`tests/test_units.py`, and the force-constant scaling check in `tests/test_restraints.py`) are
+pinned at 300 K, the temperature of the legacy restraints script they were first checked against.
+The Monte Carlo percentages in §6.2 come from those 300 K tests. A 2 K difference moves them by
+much less than the precision they are quoted to.
 
 Sign convention, stated once and never changed: **negative $\Delta G$ means binds.**
 
@@ -143,11 +150,11 @@ is the other 99%. Then
 
 $$
 \Delta G^{\text{eff}} = -k_BT\ln\!\left(0.01\,e^{14\beta} + 0.99\,e^{5\beta}\right)
-\approx -14 + k_BT\ln\frac{1}{0.01} = -14 + 2.75 = -11.25\ \text{kcal/mol}
+\approx -14 + k_BT\ln\frac{1}{0.01} = -14 + 2.73 = -11.27\ \text{kcal/mol}
 $$
 
 The good binder dominates the sum, but it arrives carrying a penalty of
-$k_BT \ln(1/w_1) \approx 2.7$ kcal/mol at 300 K. **That penalty is exactly the cost of being in the
+$k_BT \ln(1/w_1) \approx 2.7$ kcal/mol at 298 K. **That penalty is exactly the cost of being in the
 right state**, and it is what single-state ABFE silently throws away: run the ABFE on state 1 alone
 and you report −14 and claim a 3 kcal/mol error against experiment that is not an error in your
 simulation at all.
@@ -158,8 +165,8 @@ $$
 \Delta G^{\text{eff}} \approx \Delta G_{\text{dom}} + k_BT \ln \frac{1}{w_{\text{dom}}}
 $$
 
-so at 300 K the penalty is 1.37 kcal/mol per factor of ten of under-population, which is also
-1.37 kcal/mol per pH unit away from the pKa.
+so at 298 K the penalty is 1.36 kcal/mol per factor of ten of under-population, which is also
+1.36 kcal/mol per pH unit away from the pKa.
 
 ### 3.5 An inequality that is a useful check
 
@@ -218,15 +225,15 @@ one fewer, and returns $G^{\text{sol}}_{\text{state}} - G^{\text{sol}}_{\text{re
 argument is always the pKa of the equilibrium that removes the proton in question, i.e. the pKa of
 the more-protonated member of the pair. For a basic amine whose conjugate acid has pKa 8.3, the
 cation is the `proton_delta = +1` state with `pKa = 8.3`; at pH 7.4 its offset is
-$1.3727 \times (7.4 - 8.3) = -1.235$ kcal/mol, i.e. the cation is favoured, which is the right answer
+$1.3636 \times (7.4 - 8.3) = -1.227$ kcal/mol, i.e. the cation is favoured, which is the right answer
 for a base one pH unit below its pKa.
 
 Sanity anchors: at pH = pKa the offset is exactly zero (50:50 by definition), and one pH unit is
-exactly one factor of ten of population, $\ln(10)\,k_BT = 1.3727$ kcal/mol at 300 K.
+exactly one factor of ten of population, $\ln(10)\,k_BT = 1.3636$ kcal/mol at 298 K.
 
 The pKa itself should be experimental where one exists. Where it does not, use a predictor and
 **record the tool and version**, because a predicted pKa carrying $\pm 1$ unit of error is a
-$\pm 1.37$ kcal/mol input uncertainty — frequently larger than the MBAR error it is about to be
+$\pm 1.36$ kcal/mol input uncertainty — frequently larger than the MBAR error it is about to be
 combined with. That asymmetry is the main argument for recording provenance rather than hard-coding
 an offset.
 
@@ -241,7 +248,7 @@ are usually the least reliable input in the whole pipeline and deserve the wides
 `solution_offset_from_pka` deliberately refuses `proton_delta` other than ±1. A two-proton difference
 is two sequential equilibria with two different macroscopic pKa values, and chaining them by hand
 forces you to look up both. Silent handling of that case would be a good way to be wrong by
-1.37 kcal/mol or more.
+1.36 kcal/mol or more.
 
 ---
 

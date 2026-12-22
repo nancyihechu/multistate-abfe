@@ -95,8 +95,8 @@ releasing something gains entropy.
 Note the factor-of-two convention. GROMACS bonded restraint potentials are
 :math:`\tfrac12 K (x - x_0)^2` (``[ bonds ] type 6``, ``[ angles ] type 1``,
 ``[ dihedrals ] type 2``), which is the convention this formula assumes. Writing
-:math:`K(x-x_0)^2` instead would be wrong by :math:`k_BT \ln 2^3 = 1.24`
-kcal/mol at 300 K -- a large error that looks entirely reasonable.
+:math:`K(x-x_0)^2` instead would be wrong by :math:`k_BT \ln 2^3 = 1.23`
+kcal/mol at 298 K -- a large error that looks entirely reasonable.
 
 Assumptions, which are real
 ---------------------------
