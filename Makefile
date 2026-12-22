@@ -26,6 +26,11 @@ figures: $(FIGDIR)  ## Regenerate every figure whose data is bundled (seconds; p
 $(FIGDIR):
 	mkdir -p $(FIGDIR)
 
+.PHONY: decoupling-gif
+decoupling-gif:  ## Assemble docs/img/decoupling_T4.gif from cluster-rendered frames: make decoupling-gif RENDER_DIR=...
+	@test -n "$(RENDER_DIR)" || (echo "set RENDER_DIR to the run/decoupling_frames.py output dir"; exit 1)
+	$(PYTHON) -m analysis.decoupling_gif $(RENDER_DIR) --out docs/img/decoupling_T4.gif
+
 .PHONY: notebook
 notebook:  ## Execute the walkthrough notebook end to end (also a test of the public API)
 	$(PYTHON) -m nbconvert --to notebook --execute --inplace \

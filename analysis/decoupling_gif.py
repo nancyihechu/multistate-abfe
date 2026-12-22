@@ -1,0 +1,192 @@
+"""Assemble rendered complex-leg frames into the README decoupling GIF.
+
+Input is what ``run/decoupling_frames.py`` writes on the cluster:
+``manifest.csv`` (one row per rendered MD frame, with its window, lambda
+values and site-water count) and ``png/`` (one PyMOL image per row).
+
+This script adds only text and a progress strip taken from the manifest. It
+never creates, reorders or interpolates frames: if a PNG listed in the manifest
+is missing, it stops.
+
+    python -m analysis.decoupling_gif <render_dir> --out docs/img/decoupling.gif
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+N_COMPLEX = 34
+PHASE_COLOURS = {"restraints": (120, 120, 200), "charges": (215, 120, 60), "vdw": (60, 150, 120)}
+PHASE_TEXT = {
+    "restraints": "1  Restraints switch on",
+    "charges": "2  Charges switch off",
+    "vdw": "3  van der Waals switches off",
+}
+CAPTION = "Snapshots from 34 separate λ windows (4 ns each), not one continuous trajectory"
+
+
+def phase(row: dict) -> str:
+    coul, vdw = float(row["coul_lambda"]), float(row["vdw_lambda"])
+    if coul == 0 and vdw == 0:
+        return "restraints"
+    if vdw == 0:
+        return "charges"
+    return "vdw"
+
+
+def read_manifest(render_dir: Path) -> list[dict]:
+    rows = list(csv.DictReader((render_dir / "manifest.csv").open()))
+    if not rows:
+        raise ValueError("manifest.csv is empty")
+    rows.sort(key=lambda r: (int(r["window"]), int(r["frame_in_window"])))
+    missing = [r["png"] for r in rows if not (render_dir / "png" / r["png"]).is_file()]
+    if missing:
+        raise FileNotFoundError(f"{len(missing)} rendered frames missing, e.g. {missing[:3]}")
+    return rows
+
+
+def _font(size: int):
+    for name in ("DejaVuSans.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def label(row: dict) -> tuple[str, str]:
+    w = int(row["window"])
+    ph = phase(row)
+    if ph == "restraints":
+        detail = f"restraint λ = {float(row['bonded_lambda']):.3g}"
+    elif ph == "charges":
+        detail = f"charge λ = {float(row['coul_lambda']):.2f}"
+    else:
+        detail = f"vdW λ = {float(row['vdw_lambda']):.2f}"
+    n = int(row["site_waters"])
+    water = f"waters in ligand site (this frame): {n}"
+    return f"{PHASE_TEXT[ph]}    window {w:02d}/{N_COMPLEX - 1}   {detail}", water
+
+
+def compose(img: Image.Image, row: dict, width: int, crop: tuple | None) -> Image.Image:
+    if crop:
+        img = img.crop(crop)
+    img = img.convert("RGB")
+    h = round(img.height * width / img.width)
+    img = img.resize((width, h), Image.LANCZOS)
+    band = round(width * 0.17)
+    canvas = Image.new("RGB", (width, h + band), "white")
+    canvas.paste(img, (0, 0))
+    d = ImageDraw.Draw(canvas)
+    s = width / 720
+    big, small = _font(round(17 * s)), _font(round(13 * s))
+    line1, line2 = label(row)
+    y = h + round(6 * s)
+    d.text((round(12 * s), y), line1, fill=(30, 30, 30), font=big)
+    d.text((round(12 * s), y + round(24 * s)), line2, fill=(40, 80, 160), font=small)
+    # Progress strip: one cell per window, coloured by phase, current one dark.
+    x0, x1 = round(12 * s), width - round(12 * s)
+    cy = y + round(48 * s)
+    cell = (x1 - x0) / N_COMPLEX
+    w_now = int(row["window"])
+    for w in range(N_COMPLEX):
+        ph = "restraints" if w <= 14 else "charges" if w <= 18 else "vdw"
+        col = PHASE_COLOURS[ph] if w != w_now else (20, 20, 20)
+        hgt = round(10 * s) if w == w_now else round(6 * s)
+        d.rectangle(
+            [
+                x0 + w * cell + 1,
+                cy + (round(10 * s) - hgt),
+                x0 + (w + 1) * cell - 1,
+                cy + round(10 * s),
+            ],
+            fill=col,
+        )
+    d.text((round(12 * s), cy + round(16 * s)), CAPTION, fill=(110, 110, 110), font=small)
+    return canvas
+
+
+def build(
+    render_dir: Path,
+    out: Path,
+    width=720,
+    frame_ms=110,
+    hold_ms=1500,
+    colours=128,
+    crop=None,
+    max_mb=5.0,
+    allow_large=False,
+) -> float:
+    rows = read_manifest(render_dir)
+    frames = [compose(Image.open(render_dir / "png" / r["png"]), r, width, crop) for r in rows]
+    # One palette for the whole loop, so colours do not flicker between frames.
+    sample = frames[:: max(1, len(frames) // 12)]
+    strip = Image.new("RGB", (frames[0].width, frames[0].height * len(sample)))
+    for i, f in enumerate(sample):
+        strip.paste(f, (0, i * f.height))
+    pal = strip.quantize(colors=colours, method=Image.MEDIANCUT)
+    q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
+    durations = [frame_ms] * len(q)
+    durations[0] = durations[-1] = hold_ms
+    out.parent.mkdir(parents=True, exist_ok=True)
+    q[0].save(
+        out,
+        save_all=True,
+        append_images=q[1:],
+        duration=durations,
+        loop=0,
+        optimize=True,
+        disposal=1,
+    )
+    mb = out.stat().st_size / 1e6
+    if mb > max_mb and not allow_large:
+        out.unlink()
+        raise SystemExit(
+            f"GIF is {mb:.2f} MB > {max_mb} MB; try --colours 64, --width 640, "
+            "a tighter --crop or fewer frames per window"
+        )
+    return mb
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument("render_dir", type=Path)
+    p.add_argument("--out", type=Path, default=Path("docs/img/decoupling.gif"))
+    p.add_argument("--width", type=int, default=720)
+    p.add_argument("--frame-ms", type=int, default=110)
+    p.add_argument("--hold-ms", type=int, default=1500)
+    p.add_argument("--colours", type=int, default=128)
+    p.add_argument(
+        "--crop",
+        type=int,
+        nargs=4,
+        metavar=("L", "T", "R", "B"),
+        default=None,
+        help="crop box in rendered-PNG pixels, applied before resizing",
+    )
+    p.add_argument("--max-mb", type=float, default=5.0)
+    p.add_argument("--allow-large", action="store_true")
+    a = p.parse_args(argv)
+    mb = build(
+        a.render_dir,
+        a.out,
+        a.width,
+        a.frame_ms,
+        a.hold_ms,
+        a.colours,
+        tuple(a.crop) if a.crop else None,
+        a.max_mb,
+        a.allow_large,
+    )
+    print(f"wrote {a.out} ({mb:.2f} MB)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
